@@ -441,7 +441,22 @@ int main(void)
         input_device_resume(p);
         for (int i = 0; i < 5; i++)
             input_device_report_input(p);
-        CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK, "it starts with the Nunchuk, and keeps it");
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC, "it starts as a Classic Controller, and stays one");
+        CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "with no pointer");
+        /* R + the D-pad is the game's, there and with a Nunchuk */
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC, "R + down doesn't change the layout");
+        PRESS(0);
+        /* the right stick's click + down: the Nunchuk, the pointer that stays */
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK, "the stick's click + down: the Nunchuk");
+        PRESS(0);
+        ticks(400);
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT));
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && (fakes[0].buttons & WIIMOTE_BUTTON_LEFT),
+              "R + left with the Nunchuk: no change, the D-pad pressed (%x)", fakes[0].buttons);
+        PRESS(0);
+        ticks(100);
         {
             /* and with the pointer that stays: pushed, then let go */
             int x0;
@@ -479,9 +494,20 @@ int main(void)
         CHECK(!n->bt.z && n->bt.c, "ZL is the Nunchuk's Z");
         CHECK(acc_x == ACCEL_ZERO_G && n->ax == ACCEL_ZERO_G >> 2, "none of those shakes anything");
 
-        /* The right stick's click: a tap shakes the Wiimote for SHAKE_MIN_TICKS */
+        /* The right stick's click doesn't shake (a tap hides the pointer, below) */
         PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
         CHECK(fakes[0].buttons == 0 && n->bt.z && n->bt.c, "the right stick's click isn't a button");
+        ticks(5);
+        input_device_report_input(p);
+        CHECK(acc_x == ACCEL_ZERO_G, "nor a shake");
+        PRESS(0);
+        CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "let go, it has hidden the pointer");
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
+        PRESS(0);
+        CHECK(last_dots[0].x != 1023, "and again brings it back");
+        ticks(400);
+        /* R: a tap shakes the Wiimote for SHAKE_MIN_TICKS */
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER));
         pad.state.gamepad.buttons = 0;
         for (int i = 0; i < 59; i++) {
             ticks(1);
@@ -490,7 +516,7 @@ int main(void)
             zlo = acc_z < zlo ? acc_z : zlo; zhi = acc_z > zhi ? acc_z : zhi;
             nlo = n->ax < nlo ? n->ax : nlo; nhi = n->ax > nhi ? n->ax : nhi;
         }
-        CHECK(hi - ACCEL_ZERO_G > 300 && ACCEL_ZERO_G - lo > 300, "a tap of it shakes the Wiimote: X %d..%d", lo, hi);
+        CHECK(hi - ACCEL_ZERO_G > 300 && ACCEL_ZERO_G - lo > 300, "a tap of R shakes the Wiimote: X %d..%d", lo, hi);
         CHECK(zhi < 1023 && zlo > 0, "within the accelerometer's range: Z %d..%d", zlo, zhi);
         CHECK(nlo == nhi, "and not the Nunchuk");
         ticks(2);
@@ -522,11 +548,11 @@ int main(void)
         pad.state.gamepad.buttons = 0;
         ticks(100);
 
-        /* R + the D-pad: the layouts */
+        /* The right stick's click + the D-pad: the layouts */
         last_leds = -1;
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
         CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && fakes[0].buttons == 0,
-              "R + up keeps the Nunchuk, and the D-pad isn't pressed");
+              "the stick's click + up keeps the Nunchuk, and the D-pad isn't pressed");
         CHECK(last_leds == 0x6 && last_rumble, "shown on the inner two LEDs, with a buzz");
         ticks(LAYOUT_BUZZ_TICKS + 1);
         CHECK(!last_rumble, "a short one");
@@ -540,19 +566,19 @@ int main(void)
             pad.state.gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTX] = 0;
             input_device_report_input(p);
             CHECK(last_dots[0].x != x_far, "its pointer springs back to the centre (%d, %d)", x_far, last_dots[0].x);
-            CHECK(x_far < 140 && abs(last_dots[1].x - 64 - 512) <= 1 && last_dots[0].y == 387,
+            CHECK(x_far < 140 && abs(last_dots[1].x - 64 - 512) <= 1 && last_dots[0].y == 307,
                   "from the screen's edge to its middle, the camera's (%d, %d %d)", x_far,
                   last_dots[1].x, last_dots[0].y);
             pad.state.gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTY] = 32767;
             input_device_report_input(p);
-            CHECK(abs(last_dots[0].y - 119) <= 1, "up: the top of the screen (%d)", last_dots[0].y);
+            CHECK(abs(last_dots[0].y - 39) <= 1, "up: the top of the screen (%d)", last_dots[0].y);
             pad.state.gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTY] = -32768;
             input_device_report_input(p);
-            CHECK(abs(last_dots[0].y - 655) <= 1, "down: as far below the middle (%d)", last_dots[0].y);
+            CHECK(abs(last_dots[0].y - 575) <= 1, "down: as far below the middle (%d)", last_dots[0].y);
             pad.state.gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTY] = 0;
         }
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
-        CHECK(last_leds == 0x9, "R + down: the outer two LEDs");
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+        CHECK(last_leds == 0x9, "the stick's click + down: the outer two LEDs");
         pad.state.gamepad.buttons = 0;
         pad.state.gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTX] = 32767;
         for (int i = 0; i < 30; i++)
@@ -567,36 +593,90 @@ int main(void)
         CHECK(fakes[0].buttons == WIIMOTE_BUTTON_DOWN, "the D-pad alone is the D-pad");
         PRESS(0);
 
-        /* The left stick's click + the D-pad: the pointer's middle, by hand */
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
+        /* The right stick's click + L or ZL, R or ZR: the pointer's middle */
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
         PRESS(0);
+        ticks(400);
         {
+            const u32 r3 = BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK);
+            const u32 l = BIT(EGC_GAMEPAD_BUTTON_LEFT_SHOULDER), zl = BIT(EGC_GAMEPAD_BUTTON_LEFT_PADDLE1);
+            const u32 r = BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER), zr = BIT(EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1);
             int y0 = last_dots[0].y;
-            for (int i = 0; i < 3; i++) {
-                PRESS(BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
-                CHECK(fakes[0].buttons == 0, "(the D-pad not pressed)");
-                PRESS(BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK));
-            }
+
+            PRESS(r3);
+            PRESS(r3 | zr);
+            CHECK(fakes[0].buttons == 0, "R3 + ZR: no B for the game (%#x)", fakes[0].buttons);
+            input_device_report_input(p);
+            input_device_report_input(p);
+            CHECK(last_dots[0].y == y0 + 16, "one step down, however long it's held");
+            PRESS(zr);
+            CHECK(fakes[0].buttons == 0, "R3 let go first: still none");
             PRESS(0);
-            CHECK(last_dots[0].y == y0 + 24, "three steps down: 24 lower (%d, %d)", y0, last_dots[0].y);
-            PRESS(BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
+            CHECK(last_dots[0].x != 1023, "and the pointer isn't hidden");
+            PRESS(zr);
+            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_B, "ZR alone is B again");
+            PRESS(zr | r3);
+            CHECK(last_dots[0].y == y0 + 16 && fakes[0].buttons == WIIMOTE_BUTTON_B,
+                  "R3 with ZR held already: no step, still B");
+            PRESS(zr);
+            CHECK(last_dots[0].x == 1023, "(a click of its own: the pointer hidden)");
             PRESS(0);
-            CHECK(last_dots[0].y == y0 + 16, "one up");
-            bm_ir_trim_y(-2);
+            PRESS(r3);
+            PRESS(r3 | r);
+            PRESS(0);
+            CHECK(last_dots[0].x != 1023 && last_dots[0].y == y0 + 16,
+                  "hidden, R3 + R is a click: it's back, and wasn't moved");
+            PRESS(r3 | r);
+            PRESS(r3);
+            CHECK(last_dots[0].y == y0 + 32, "R: down too");
+            PRESS(r3 | l);
+            PRESS(r3);
+            PRESS(r3 | zl);
+            PRESS(0);
+            CHECK(last_dots[0].y == y0, "L and ZL: up (%d, %d)", y0, last_dots[0].y);
+            PRESS(r3);
+            PRESS(r3 | r);
+            ticks(79);
+            PRESS(r3 | r);
+            CHECK(last_dots[0].y == y0 + 16, "held for a moment: one step");
+            ticks(1 + 2 * 20);
+            PRESS(r3 | r);
+            CHECK(last_dots[0].y == y0 + 64, "held on: it repeats (%d)", last_dots[0].y - y0);
+            PRESS(r3);
+            ticks(200);
+            PRESS(r3);
+            CHECK(last_dots[0].y == y0 + 64, "let go: it stops");
+            PRESS(r3 | l);
+            ticks(80 + 20 * 200);
+            PRESS(r3 | l);
+            CHECK(last_dots[0].y >= 0 && last_dots[0].y < 16, "held for long: stops at the edge (%d)",
+                  last_dots[0].y);
+            PRESS(0);
+            CHECK(last_dots[0].x != 1023, "(and doesn't hide it)");
+            bm_ir_trim_y(-((last_dots[0].y - y0) / 16));
+            PRESS(0);
+            CHECK(last_dots[0].y == y0, "(put back)");
+            ticks(400);
+            PRESS(BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+            CHECK(last_dots[0].y == y0 && fakes[0].buttons == WIIMOTE_BUTTON_DOWN,
+                  "the left stick's click + the D-pad: the D-pad only");
+            PRESS(0);
+            ticks(400);
         }
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
         PRESS(0);
         ticks(400);
 
-        /* R + the right stick's click: no pointer */
-        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
-        CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "R + the right stick's click hides the pointer");
-        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER));
-        CHECK(last_dots[0].x == 1023, "and it stays hidden with one let go");
+        /* The right stick's click, let go: no pointer. (The layouts' combos
+         * above left it alone.) */
+        CHECK(last_dots[0].x != 1023, "choosing a layout didn't hide the pointer");
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
+        CHECK(last_dots[0].x != 1023, "the right stick's click, held: nothing yet");
         PRESS(0);
-        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
+        CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "let go: the pointer is hidden");
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
+        PRESS(0);
         CHECK(last_dots[0].x != 1023, "again: it's back");
-        PRESS(0);
         ticks(400);
 
         /* R held and the right stick: tilt, no shake, the pointer still */
@@ -629,8 +709,8 @@ int main(void)
         }
 
         /* Sideways */
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT));
-        CHECK(fakes[0].new_extension == WIIMOTE_EXT_NONE && last_leds == 0x3, "R + left: no extension, the left two LEDs");
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT));
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_NONE && last_leds == 0x3, "the stick's click + left: no extension, the left two LEDs");
         PRESS(0);
         PRESS(BIT(EGC_GAMEPAD_BUTTON_DPAD_UP));
         CHECK(fakes[0].buttons == WIIMOTE_BUTTON_RIGHT, "sideways: up is the Wiimote's right");
@@ -660,8 +740,8 @@ int main(void)
         PRESS(0);
 
         /* The Classic Controller: no shake, the buttons its own */
-        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT));
-        CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && last_leds == 0xC, "R + right: the Classic Controller, the right two LEDs");
+        LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT));
+        CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && last_leds == 0xC, "the stick's click + right: the Classic Controller, the right two LEDs");
         PRESS(0);
         ticks(100);
         pad.state.gamepad.buttons = BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK);
@@ -670,8 +750,12 @@ int main(void)
         ticks(5);
         input_device_report_input(p);
         CHECK(acc_x == 1, "no shake with the Classic Controller");
-        PRESS(0);
         CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "and no pointer");
+        PRESS(0);
+        CHECK(last_dots[0].x != 1023, "the stick's click brings the pointer back there too");
+        PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK));
+        PRESS(0);
+        CHECK(last_dots[0].x == 1023 && last_dots[0].y == 1023, "and hides it again");
         {
             u8 idle[32];
             memcpy(idle, last_ext, 32);
@@ -686,7 +770,7 @@ int main(void)
             u8 r_only[32];
             PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER));
             memcpy(r_only, last_ext, 32);
-            LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
+            PRESS(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
             CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && memcmp(r_only, last_ext, 32) != 0,
                   "R + the D-pad there: the game's, both pressed, no change of layout");
             PRESS(0);

@@ -27,14 +27,15 @@
 #define SONY_VID 0x054c
 
 /* A controller without a motion sensor (the Wii U Pro Controller) shakes with
- * buttons instead: R or the right stick's click the fake Wiimote, the left
- * stick's click the Nunchuk. A shake lasts as long as the button is held,
+ * buttons instead: R the fake Wiimote, the left stick's click the Nunchuk. A shake lasts as long as the button is held,
  * SHAKE_MIN_TICKS at least: the accelerometer swings between +SHAKE_G and
  * -SHAKE_G on each axis, SHAKE_PERIOD ticks a cycle (8 Hz).
- * Its layouts are chosen with R and the D-pad: left a Wiimote held sideways,
- * right a Classic Controller, up a Nunchuk with a pointer that springs back
- * to the centre, down a Nunchuk with one that stays where it's left. R and the
- * right stick's click hide the pointer, or bring it back.
+ * It starts as a Classic Controller. Its layouts are chosen with the right
+ * stick's click and the D-pad: left a Wiimote held sideways, right a Classic
+ * Controller, up a Nunchuk with a pointer that springs back to the centre,
+ * down a Nunchuk with one that stays where it's left. The right stick's
+ * click alone hides the pointer, or brings it back; with L or R it moves the
+ * pointer's middle up or down.
  * With a Nunchuk or none: A and B are the buttons of those names, ZR a second
  * B, Y is 1 and X is 2, L is C and ZL is Z. Sideways: the D-pad and the left
  * stick are the Wiimote's D-pad turned, A (with X) is 2 and B (with Y) 1, L is A,
@@ -52,6 +53,10 @@
  * or on end with the stick pushed all the way */
 #define TILT_DEAD_ZONE  4096
 #define LAYOUT_BUZZ     40
+/* The pointer's middle moved by hand: held, it goes on after 0.4 s, ten steps
+ * a second */
+#define TRIM_DELAY      80
+#define TRIM_REPEAT     20
 #define SHAKE_MIN_TICKS 60
 #define SHAKE_PERIOD    24
 #define SHAKE_AMPLITUDE (EGC_ACCELEROMETER_RES_PER_G * 7 / 2)
@@ -150,8 +155,14 @@ static struct input_device_t {
     /* A Wiimote held sideways (no extension) */
     bool sideways;
     bool layout_combo_held;
-    /* R + the right stick's click: no pointer (off the screen) */
-    bool pointer_hidden, pointer_combo_held;
+    /* The right stick's click toggles it: no pointer (off the screen) */
+    bool pointer_hidden, pointer_combo_held, pointer_combo_used;
+    /* L, ZL, R and ZR: those down, and those taken for the pointer's middle */
+    u32 shoulders_held, trim_held;
+    s8 trim_step;
+    u8 trim_ticks;
+    /* Its starting layout has been set (see input_device_resume()) */
+    bool layout_chosen;
     /* Ticks left being discoverable (see SYNC_WINDOW) */
     u16 sync_ticks;
     u16 save_feedback_ticks;
@@ -376,8 +387,12 @@ bool input_device_add(egc_input_device_t *device)
             input_devices[i].shake_ticks = input_devices[i].shake_phase = 0;
             input_devices[i].nunchuk_shake_ticks = 0;
             input_devices[i].sideways = false;
+            input_devices[i].layout_chosen = false;
             input_devices[i].layout_combo_held = false;
             input_devices[i].pointer_hidden = input_devices[i].pointer_combo_held = false;
+            input_devices[i].pointer_combo_used = false;
+            input_devices[i].shoulders_held = input_devices[i].trim_held = 0;
+            input_devices[i].trim_ticks = 0;
 
             if (has_button(device, EGC_GAMEPAD_BUTTON_LEFT_STICK) &&
                 has_button(device, EGC_GAMEPAD_BUTTON_RIGHT_STICK) &&
@@ -404,7 +419,7 @@ bool input_device_add(egc_input_device_t *device)
                 /* TODO; figure out another combination */
                 input_devices[i].switch_ir_emu_mode_combo = 0;
             }
-            /* (Its layouts are chosen with R and the D-pad instead) */
+            /* (Its layouts are chosen with the right stick's click and the D-pad instead) */
             if (device->desc->num_accelerometers == 0)
                 input_devices[i].switch_mapping_combo =
                     input_devices[i].switch_ir_emu_mode_combo = 0;
@@ -489,6 +504,16 @@ void input_devices_tick(void)
             input_device->shake_ticks--;
         if (input_device->nunchuk_shake_ticks)
             input_device->nunchuk_shake_ticks--;
+        if (input_device->trim_ticks) {
+            u32 buttons = input_device->device->state.gamepad.buttons;
+            if (!(buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) ||
+                !(buttons & input_device->trim_held)) {
+                input_device->trim_ticks = 0;
+            } else if (--input_device->trim_ticks == 0) {
+                bm_ir_trim_y(input_device->trim_step);
+                input_device->trim_ticks = TRIM_REPEAT;
+            }
+        }
 
         /* A Bluetooth DS4 connected: a USB DS4 gives up its fake Wiimote */
         if (input_device->assigned_wiimote && is_ignored(input_device)) {
@@ -563,6 +588,13 @@ int input_device_resume(input_device_t *input_device)
     if (title && title != input_device->ext_title) {
         input_device->ext_title = title;
         input_device->extension = default_extension(title);
+    }
+    /* A controller without a motion sensor is shaped like a Classic Controller,
+     * and starts as one whatever the title (with no pointer) */
+    if (input_device->device->desc->num_accelerometers == 0 && !input_device->layout_chosen) {
+        input_device->layout_chosen = true;
+        input_device->extension = WIIMOTE_EXT_CLASSIC;
+        input_device->pointer_hidden = true;
     }
     fake_wiimote_t *wiimote = input_device->assigned_wiimote;
     int ret;
@@ -670,31 +702,37 @@ bool input_device_report_input(input_device_t *input_device)
                          BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT) | BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT);
         const u32 a_b = BIT(EGC_GAMEPAD_BUTTON_SOUTH) | BIT(EGC_GAMEPAD_BUTTON_EAST);
 
-        /* The left stick's click and the D-pad's up or down: the pointer's
-         * middle a step up or down, a buzz each (for finding a game's) */
-        if ((buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK)) && (buttons & dpad) &&
-            input_device->extension == WIIMOTE_EXT_NUNCHUK) {
-            if (!input_device->layout_combo_held) {
-                input_device->layout_combo_held = true;
-                bm_ir_trim_y((buttons & BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN)) ? 1
-                             : (buttons & BIT(EGC_GAMEPAD_BUTTON_DPAD_UP)) ? -1 : 0);
+        /* The right stick's click held, and a press of L or ZL, R or ZR: the
+         * pointer's middle a step up, down, with a buzz, and on while they're held
+         * (games differ in where it is). Only if there's a pointer, and not for a button held since
+         * before the click. The game sees none of it, until let go */
+        {
+            const u32 raise = BIT(EGC_GAMEPAD_BUTTON_LEFT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_LEFT_PADDLE1);
+            const u32 lower = BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1);
+            u32 down = buttons & (raise | lower), pressed = down & ~input_device->shoulders_held;
+
+            input_device->shoulders_held = down;
+            input_device->trim_held &= down;
+            if (pressed && (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) &&
+                !input_device->pointer_hidden) {
+                input_device->trim_step = (pressed & raise) ? -1 : 1;
+                input_device->trim_ticks = TRIM_DELAY;
+                bm_ir_trim_y(input_device->trim_step);
+                input_device->trim_held = pressed;
+                input_device->pointer_combo_used = true;
                 input_device_set_rumble(input_device, true);
                 input_device->save_feedback_ticks = LAYOUT_FEEDBACK;
             }
-            buttons &= ~dpad;
-        } else
-        /* R and the D-pad: the layout. Or the right stick's click and the
-         * D-pad: the only way out of the Classic Controller's, whose R and
-         * D-pad are a game's to use together */
-        if ((buttons & (BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) |
-                        (input_device->extension == WIIMOTE_EXT_CLASSIC
-                             ? 0
-                             : BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER)))) &&
-            (buttons & dpad)) {
+            buttons &= ~input_device->trim_held;
+        }
+        /* The right stick's click and the D-pad: the layout (no game uses
+         * the two together; R and the D-pad some do) */
+        if ((buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) && (buttons & dpad)) {
             if (!input_device->layout_combo_held) {
                 u8 ext = WIIMOTE_EXT_NUNCHUK, leds;
 
                 input_device->layout_combo_held = true;
+                input_device->pointer_combo_used = true;
                 input_device->sideways = false;
                 /* (No pointer with the Classic Controller, unless asked for) */
                 input_device->pointer_hidden = false;
@@ -728,15 +766,20 @@ bool input_device_report_input(input_device_t *input_device)
             input_device->layout_combo_held = false;
         }
 
-        /* R and the right stick's click: the pointer hidden, or back (a buzz) */
+        /* The right stick's click alone: the pointer hidden, or back (a buzz).
+         * On letting go, and only if nothing was chosen with it: a layout, or the
+         * pointer's middle */
         {
-            const u32 combo = BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK);
-            bool held = (buttons & combo) == combo;
-            if (held && !input_device->pointer_combo_held) {
+            bool held = (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) != 0;
+            if (held && input_device->layout_combo_held)
+                input_device->pointer_combo_used = true;
+            if (!held && input_device->pointer_combo_held && !input_device->pointer_combo_used) {
                 input_device->pointer_hidden = !input_device->pointer_hidden;
                 input_device_set_rumble(input_device, true);
                 input_device->save_feedback_ticks = LAYOUT_FEEDBACK;
             }
+            if (!held)
+                input_device->pointer_combo_used = false;
             input_device->pointer_combo_held = held;
         }
 
@@ -749,7 +792,7 @@ bool input_device_report_input(input_device_t *input_device)
             }
             if (tilting)
                 input_device->shake_ticks = 0;
-            else if (buttons & (BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)))
+            else if (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER))
                 input_device->shake_ticks = MAX2(input_device->shake_ticks, SHAKE_MIN_TICKS);
             if (buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK))
                 input_device->nunchuk_shake_ticks =

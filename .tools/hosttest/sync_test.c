@@ -159,7 +159,8 @@ static bool cmd(u16 opcode, const void *params, u8 plen, u8 *sent)
     bool fwd = true, hold = false;
     wr16(b, opcode);
     b[2] = plen;
-    memcpy(b + 3, params, plen);
+    if (plen)
+        memcpy(b + 3, params, plen);
     hci_state_handle_hci_cmd_from_host(b, 3 + plen, &fwd, &hold);
     if (sent)
         memcpy(sent, b, 3 + plen);

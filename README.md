@@ -1,28 +1,25 @@
-# *_fakemote_*
-_A Wii cIOS module that fakes Wiimotes from the input of USB game controllers._
+# ProMote: fakemote for the Wii U Pro Controller
+_A cIOS module for the Wii U's Wii mode (vWii): a Wii U Pro Controller plays Wii games
+as a Classic Controller, a Wii Remote + Nunchuk, or a sideways Wii Remote._
 
-## Features
+A fork of [fakemote](https://github.com/xerpi/fakemote) by xerpi, by way of
+[itskobold's](https://github.com/itskobold/fakemote). The DualShock 3 and 4 support of
+those is still in the source but left out of this build to make room: use theirs for
+those controllers.
 
-### Supported USB game controllers
-| Device Name              | Vendor Name | Vendor ID | Product ID |
-|:------------------------:|:-----------:|:---------:|:----------:|
-| PlayStation 3 Controller | Sony Corp.  | 054c      | 0268       |
-| DualShock 4 [CUH-ZCT1x]  | Sony Corp.  | 054c      | 05c4       |
-| DualShock 4 [CUH-ZCT2x]  | Sony Corp.  | 054c      | 09cc       |
-
-- DS3 and DS4 support includes LEDs, rumble, and the accelerometer
-- A DS4 connected over Bluetooth plays the Wii Remote speaker's sound on its own speaker (a test tone, Share+touchpad click, is built with `-DBT_DS4_TEST_TONE`). Known issue: its sound can crackle, the game's packets to its Wii Remotes going first in the Bluetooth controller's buffers (they're all the game's, as on a Wii without fakemote: with fewer, a game dropped its player 2)
-- DS4's touchpad is used to emulate the Wiimote IR Camera pointer
-- Both controllers emulate a Wiimote with an extension: Nunchuk, none or Classic Controller. Press L2+R2+L3+R3 to cycle through them (L1+L3 on controllers without L2 and R2). Virtual Console titles start with the Classic Controller, everything else with the Nunchuk; a choice made with the combo stays for that title
-- A DS4's touchpad is the IR pointer (direct mode). Without a touchpad, or in the Classic Controller layout, there are three IR pointer emulation modes: direct (touchpad, only for DS4), analog axis relative (move the pointer with the right analog) and analog axis absolute (the pointer is moved proportionally to the right analog starting from the center). Press R1+R3 to switch between them
-
-### Wii U Pro Controller (Bluetooth)
+## Controls
 A Wii U Pro Controller the console is paired with connects when one of its buttons is
-pressed, and is a Wii Remote with a Nunchuk (or none, or a Classic Controller: ZL+ZR+both
-stick clicks cycles through them) for the game. All four of its LEDs are lit until it's a
-player.
+pressed. **It defaults to Classic Controller mode.** Hold the right stick click (R3) and press
+the D-pad to change layout; the LEDs show which, with a short buzz.
 
-| Pro Controller | Nunchuk | Sideways Wii Remote | Classic Controller |
+| R3 + | Layout | LEDs |
+|:--|:--|:--|
+| Right | Classic Controller | right two |
+| Up | Wii Remote + Nunchuk, pointer snaps back to the center | inner two |
+| Down | Wii Remote + Nunchuk, pointer stays where it's left | outer two |
+| Left | Sideways Wii Remote | left two |
+
+| Pro Controller | Remote + Nunchuk | Sideways Remote | Classic Controller |
 |:--|:--|:--|:--|
 | Left stick | Nunchuk stick | D-pad | Left stick |
 | Right stick | Pointer | Pointer | Right stick |
@@ -30,79 +27,28 @@ player.
 | A / B | A / B | 2 / 1 | A / B |
 | Y / X | 1 / 2 | 1 / 2 | Y / X |
 | L / ZL | C / Z | A / B | L / ZL |
-| R | Shake the Wii Remote | Shake | R |
 | ZR | B | B | ZR |
+| R | Shake the Remote | Shake the Remote | R |
 | Left stick click | Shake the Nunchuk | | |
-| Right stick click | Shake the Wii Remote | Shake | |
+| Right stick click | Hide / show pointer | Hide / show pointer | Hide / show pointer |
 | + / - / HOME | + / - / HOME | + / - / HOME | + / - / HOME |
 
-R with the D-pad (or the right stick's click with the D-pad, the only way out of the
-Classic Controller's layout, where R and the D-pad are the game's) chooses the layout: left the sideways Wii Remote, right the Classic
-Controller, up the Nunchuk with a pointer that springs back to the center, down the
-Nunchuk with a pointer that stays where it's left. The choice is shown on the LEDs for a
-moment (the left two, the right two, the inner two, the outer two) with a short buzz.
-Holding R and moving the right stick tilts the Wii Remote instead of pointing with it:
-flat at rest, on its side or on end with the stick pushed all the way.
-R with the right stick's click hides the pointer (as a Wii Remote pointed away from the
-screen), or brings it back.
-
-It has no motion sensor: a shake swings the accelerometer for as long as the button is
-held (a third of a second at least). - and + together save the diagnostic log. One that
-isn't in the console's own list of paired controllers (paired on the Wii U side only) is
-taken on trial when it asks to connect, and kept if it says it's a Wii U Pro Controller.
-
-The module has no room for this and the Bluetooth DS4's speaker both: the speaker is left
-out unless the build is configured with `-DFAKEMOTE_DS4_SPEAKER=ON` (which then doesn't
-link until room is made).
+- A tap of the right stick click hides the pointer (as a Wii Remote pointed away from
+  the screen) or brings it back. The Classic Controller layout starts with it hidden.
+- Holding R and moving the right stick tilts the Wii Remote instead of pointing with it.
+- R3 with L (or ZL) raises the pointer's resting point and range, R3 with R (or ZR) lowers
+  them (tap or hold), until the game is closed: games differ in where the middle is (nothing needed in
+  Super Mario Galaxy, about 5 taps down in Metroid Prime Trilogy).
+- It has no motion sensor: a shake swings the accelerometer for as long as the button
+  is held (a third of a second at least).
+- \- and + together save the diagnostic log.
+- A controller paired on the Wii U side only is taken on trial when it asks to connect,
+  and kept if it says it's a Wii U Pro Controller.
 
 ## Installation
-1) Download [d2x cIOS Installer for regular Wii](https://wii.hacks.guide/cios.html)/[d2x cIOS Installer for vWii](https://wiiu.hacks.guide/#/vwii-modding) and extract it to the SD card
-2) Copy `FAKEMOTE.app` to the d2x cIOS Installer directory that contains the modules of the cIOS version you want to install.
-   For example, for `d2x-v10-beta52` copy `FAKEMOTE.app` to `sd:/apps/d2x-cIOS-Installer-Wii/v10/beta52/d2x-v10-beta52`
-3) Open d2x cIOS Installer's `ciosmaps.xml` (located at `sd:/apps/d2x-cIOS-Installer-Wii/ciosmaps.xml`) and do the following:
-   1) Locate the line containing the base IOS version you want to install. It starts with `<base ios=`.
-      For base IOS 57:
-      ```xml
-      <base ios="57" version="5918" contentscount="25" modulescount="6">
-      ```
-   3) Increase `modulescount` and `contentscount` by 1.
-      For base IOS 57:
-      ```xml
-      <base ios="57" version="5918" contentscount="26" modulescount="7">
-      ```
-   3) Add a `<content>` entry for `FAKEMOTE` after the last `<content module>`.
-      Note that the `id` attribute must be set to the highest number among the
-      existing content entries within the chosen IOS base, plus 1 (in
-      hexadecimal format).
-      For base IOS 57:
-      ```xml
-      <content id="0x23" module="FAKEMOTE" tmdmoduleid="-1"/>
-      ```
-4) Run d2x cIOS Installer and install the cIOS
-
-### Friivolution and Nintendont (slot 200)
-Both build their IOS from a stock IOS58 kernel, and d2x's `mload` breaks Friivolution's
-module loading. They use a second IOS instead: IOS58 with fakemote's second build
-(`FAKEMOTE-friiv.app`, built with `FAKEMOTE.app`) added, and OH1 patched in the WAD
-itself to call it. No `mload` is needed. Build it from a clean IOS58 WAD and install it to
-slot 200 with a WAD manager that accepts fakesigned WADs:
-```
-tools/friiv_ios.py IOS58-64-v6175.wad build/Release/FAKEMOTE-friiv.app --slot 200 --out IOS200-friivolution-fakemote.wad
-```
-The [Friivolution](https://github.com/itskobold/friivolution_fork) and
-[Nintendont](https://github.com/itskobold/Nintendont) forks use slot 200 when it's
-installed. Under Nintendont, a controller starts with the Classic Controller. Known
-limitation: a Bluetooth DS4 doesn't control GameCube games in Nintendont yet.
-
-## Usage
-- You can install [Priiloader](https://wii.hacks.guide/priiloader.html) and change the IOS slot to use when running System Menu and disc games:
-   - [Enter Priiloader Menu](https://wii.hacks.guide/priiloader.html#section-iii---entering-priiloader) > Settings > Use System Menu IOS (off) > IOS to use for SM (System Menu)
-- You can configure your USB loader to specify the IOS slot to use when running the loader and/or games
-
-## Notes
-- This has only been tested with base IOS 57 and 58
-- Use base IOS 58 to have compatibility with both USB ports
-- This is still in beta-stage, therefore it might not work as expected
+Download a release and follow its README. In short: run the installer from the Wii U
+Menu under Aroma (`wiiu-installer/`, no Wii Remote needed) or the d2x cIOS installer from
+the Homebrew Channel, then set the game's IOS to slot 253 in USB Loader GX.
 
 ## Compilation
 
@@ -141,6 +87,9 @@ the USB controllers. The build given out for the Wii U is configured with:
   Without it the link fails for lack of room.
 - `-DFAKEMOTE_QUIET_LOG=ON`: the diagnostic log is written only when asked for (- and +),
   not at every start.
+
+The Bluetooth DS4's speaker is left out too, unless configured with
+`-DFAKEMOTE_DS4_SPEAKER=ON` (which then doesn't link until room is made).
 
 ## Credits
 - [Dolphin emulator](https://dolphin-emu.org/) developers

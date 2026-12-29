@@ -5,7 +5,7 @@
 static bool s_sensor_bar_position_top = false;
 /* The pointer's middle moved down (up, negative) by hand, in the camera's
  * units: for finding where a game's middle is (bm_ir_trim_y()) */
-#define IR_TRIM_STEP 8
+#define IR_TRIM_STEP 16
 static s16 s_ir_trim_y;
 
 static inline u8 s16_to_u8(s16 value)
@@ -129,12 +129,13 @@ void bm_map_ir_direct(
 #define IR_RELATIVE_DIVISOR 4096
 /* The screen's half width and height about its middle, in the camera's units,
  * and where its middle is: the camera's own, whatever the sensor bar's place
- * (IR_VERTICAL_OFFSET isn't applied). Measured on a console in Metroid Prime
- * Trilogy with bm_ir_trim_y(): the view at rest with the dots' middle at 387,
- * and four fifths of the screen's height reached with a half height of 214. */
+ * (IR_VERTICAL_OFFSET isn't applied). Measured on a console with
+ * bm_ir_trim_y(): Super Mario Galaxy's middle is at 307, and its whole screen is
+ * reached with this half height. Games differ: Metroid Prime Trilogy's view is
+ * level at 387, five steps down. */
 #define IR_ANALOG_HALF_X   ((IR_DOT_CENTER_MAX_X - IR_DOT_CENTER_MIN_X) / 2)
 #define IR_ANALOG_HALF_Y   268
-#define IR_ANALOG_MIDDLE_Y 387
+#define IR_ANALOG_MIDDLE_Y 307
 
 void bm_map_ir_analog_axis(
     /* Inputs */
@@ -190,7 +191,11 @@ void bm_map_ir_analog_axis(
 
 void bm_ir_trim_y(int steps)
 {
-    s_ir_trim_y += steps * IR_TRIM_STEP;
+    int trim = s_ir_trim_y + steps * IR_TRIM_STEP;
+
+    /* (The middle stays in the camera's view) */
+    if (IR_ANALOG_MIDDLE_Y + trim >= 0 && IR_ANALOG_MIDDLE_Y + trim <= 767)
+        s_ir_trim_y = trim;
 }
 
 void bm_set_sensor_bar_position_top(bool on_top)
