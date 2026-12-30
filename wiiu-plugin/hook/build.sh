@@ -8,17 +8,24 @@ F="-mbig-endian -mcpu=arm926ej-s -marm -mno-unaligned-access -Os -fno-builtin -f
 $T-gcc $F -T link.ld entry.S hook.c payload.S -o hook.elf
 $T-objcopy -O binary hook.elf hook.bin
 OWN=$($T-nm hook.elf | awk '$3=="own"{print $1}')
+$T-gcc $F -T vc.ld vc.S vc.c -o vc.elf; $T-objcopy -O binary vc.elf vc.bin
 $T-gcc $F -Wl,-Ttext=0xFFFF630C boot.S -o boot.elf; $T-objcopy -O binary -j .text boot.elf boot.bin
-python3 -I - "$($T-nm hook.elf | awk '$3=="c2w_entry"{print $1}')" "$($T-nm hook.elf | awk '$3=="blob_end"{print $1}')" $($T-nm boot.elf | awk '$3~/^boot_[abc]$/{print $3"="$1}') <<PY
+$T-gcc $F -DWII_VC -Wl,-Ttext=0xFFFF64E4 boot.S -o vcboot.elf; $T-objcopy -O binary -j .text vcboot.elf vcboot.bin
+sym() { $T-nm $1 | awk '$3~/^(boot_[abc]|c2w_entry|blob_end)$/{print $3"="$1}'; }
+python3 -I - $(sym hook.elf) $(sym boot.elf) <<PY
 import sys,struct
-b=open('hook.bin','rb').read(); s=bytearray(open('boot.bin','rb').read()); at=int(sys.argv[1],16)-0x139A4000
-assert len(b)%32==0 and len(b)<=0xC000 and s[-12:]==struct.pack('>3I',0,0,0x01200000)
-x=0
-for w in struct.unpack('>%dI'%(len(b)//4),b): x=(w+((x<<1|x>>31)&0xffffffff))&0xffffffff
-s[-12:]=struct.pack('>3I',len(b)//4,x,0x01200000+at); open('boot.bin','wb').write(s)
+S={n:int(v,16) for n,v in (a.split('=') for a in sys.argv[1:])}; HOME=0x139A4000
+rd=lambda n:open(n,'rb').read()
+b=rd('hook.bin'); vc=rd('vc.bin'); pay=rd('payload.bin'); at=S['blob_end']-HOME; entry=S['c2w_entry']-HOME
+assert len(b)%32==0 and len(b)<=0xC000 and b[at:at+len(pay)]==pay and not any(b[at+len(pay):]) and len(vc)%4==0
+# (each boot piece ends with three words, for c2w_patch.c to fill in: size, sum, entry)
+P={n:rd(n+'.bin') for n in ('boot','vcboot')}
+for x in P.values(): assert x[-12:]==struct.pack('>3I',0,0,0x01200000)
+assert len(P['boot'])==len(P['vcboot']) # the same but for three addresses: boot_a.. fit both
 def arr(n,b):
-    w=struct.unpack('>%dI'%(len(b)//4),b); return 'static const uint32_t %s[%d] = {\\n'%(n,len(w))+''.join('    '+', '.join('0x%08x'%v for v in w[i:i+6])+',\\n' for i in range(0,len(w),6))+'};\\n'
-own=int('$OWN',16)-0x139A4000; assert own==80
-open('hook_bin.h','w').write('/* Made by build.sh */\\n#define OWN_AT %d\\n'%own+''.join('#define %s %#x\\n'%(n.upper(),int(v,16)-0xFFFF630C) for n,v in (a.split('=') for a in sys.argv[3:]))+arr('boot_bin',bytes(s))+arr('hook_bin',b))
-print('hook',int(sys.argv[2],16)-0x139A4000,'bytes, with ProMote',len(b),', boot piece',len(s))
+    w=struct.unpack('>%dI'%(len(b)//4),b); return 'static const uint32_t %s[%d] = {\n'%(n,len(w))+''.join('    '+', '.join('0x%08x'%v for v in w[i:i+6])+',\n' for i in range(0,len(w),6))+'};\n'
+own=int('$OWN',16)-HOME; assert own==80
+open('hook_bin.h','w').write('/* Made by build.sh */\n#define OWN_AT %d\n#define HOOK_ENTRY %#x\n#define PAYLOAD_AT %#x /* in hook_bin; vc_bin goes before the same one */\n'%(own,entry,at)
+    +''.join('#define %s %#x\n'%(n.upper(),S[n]-0xFFFF630C) for n in ('boot_a','boot_b','boot_c'))+arr('boot_bin',P['boot'])+arr('vcboot_bin',P['vcboot'])+arr('vc_bin',vc)+arr('hook_bin',b))
+print('hook',at,'bytes, with ProMote',len(b),', Wii VC',len(vc),', boot piece',len(P['boot']))
 PY

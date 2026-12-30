@@ -127,10 +127,16 @@ enum {
                           * refused the fake one): a: fake Wiimote, b: the address' end */
     DL_FAKE_CHN,         /* the stack's answer to a fake Wiimote's channel, not a plain yes:
                           * a: fake Wiimote, b: result (1: wait), c: status */
+    DL_HID,              /* the first reports the stack sends a fake Wiimote: a: ID (| 0x80:
+                          * on the control channel). Memory (0x16 write, 0x17 read): b:
+                          * address, c: chip << 8 (0: EEPROM) | size. Others: b, c: its bytes */
+    DL_HID_ERR,          /* answered with an error: a: ID, b: error, c: address */
+    DL_FAKE_DROPPED,     /* the stack disconnects a fake Wiimote: a: fake Wiimote, b: reason,
+                          * c: ticks since its channels opened, up to 255 */
 };
 
 /* Bumped with each build put on the card: the log says which one ran */
-#define FAKEMOTE_VERSION 81
+#define FAKEMOTE_VERSION 84
 
 void dbglog(u8 code, u8 a, u16 b, u16 c);
 /* Counts the periodic timer's 5 ms ticks; returns the count */

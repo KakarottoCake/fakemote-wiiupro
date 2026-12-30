@@ -90,6 +90,8 @@ static inline int send_hid_input_report(u16 hci_con_handle, u16 dcid, u8 report_
 
 static int wiimote_send_ack(const fake_wiimote_t *wiimote, u8 rpt_id, u8 error_code)
 {
+    if (error_code != ERROR_CODE_SUCCESS)
+        dbglog(DL_HID_ERR, rpt_id, error_code, 0);
     struct wiimote_input_report_ack_t ack;
     ack.buttons = wiimote->buttons;
     ack.rpt_id = rpt_id;
@@ -283,6 +285,7 @@ void fake_wiimote_init_state(fake_wiimote_t *wiimote, input_device_t *input_devi
     fake_wiimote_reset_extension_state(wiimote);
     eeprom_init(&wiimote->eeprom);
     wiimote->read_request.size = 0;
+    wiimote->up_ticks = wiimote->hid_logged = 0;
     wiimote->reporting_mode = INPUT_REPORT_ID_BTN;
     wiimote->reporting_continuous = false;
 }
@@ -639,6 +642,10 @@ static bool fake_wiimote_process_read_request(fake_wiimote_t *wiimote)
         } else if (wiimote->read_request.slave_address == SPEAKER_I2C_ADDR) {
             if (!speaker_access(wiimote, reply.data, NULL, address, read_size))
                 error = ERROR_CODE_NACK;
+        } else {
+            /* No such chip, a MotionPlus (0x53) say: a Wii Remote without one says so. With
+             * zeros for an answer, The Last Story hung up */
+            error = ERROR_CODE_NACK;
         }
         break;
     default:
@@ -648,6 +655,7 @@ static bool fake_wiimote_process_read_request(fake_wiimote_t *wiimote)
 
     /* Stop processing request on read error */
     if (error != ERROR_CODE_SUCCESS) {
+        dbglog(DL_HID_ERR, OUTPUT_REPORT_ID_READ_DATA, error, address);
         wiimote->read_request.size = 0;
         /* Real wiimote seems to set size to max value on read errors */
         read_size = 16;
@@ -696,6 +704,8 @@ static void fake_wiimote_process_write_request(fake_wiimote_t *wiimote,
         } else if (write->slave_address == SPEAKER_I2C_ADDR) {
             if (!speaker_access(wiimote, NULL, write->data, write->address, write->size))
                 error = ERROR_CODE_NACK;
+        } else {
+            error = ERROR_CODE_NACK;
         }
         break;
     default:
@@ -895,6 +905,8 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
             check_send_config_for_new_channel(wiimote->hci_con_handle, &wiimote->psm_hid_intr_chn);
         } else {
             /* Both HID ctrl and intr channels are connected (we only need intr though) */
+            if (wiimote->up_ticks < 255)
+                wiimote->up_ticks++;
             if (fake_wiimote_process_read_request(wiimote)) {
                 /* Read requests suppress normal input reports.
                  * Don't send any other reports */
@@ -1096,6 +1108,25 @@ static void handle_l2cap_signal_channel_request(fake_wiimote_t *wiimote, const v
         data += sizeof(l2cap_cmd_hdr_t) + cmd_len;
         length -= sizeof(l2cap_cmd_hdr_t) + cmd_len;
     }
+}
+
+/* The first ones of a connection, for the log: what a game asks before it takes a
+ * controller, or turns it away */
+#define HID_LOGGED 30
+static void log_hid(fake_wiimote_t *wiimote, u8 channel, const u8 *data, u16 size)
+{
+    u8 d[7] = { 0 };
+
+    if (!size || wiimote->hid_logged >= HID_LOGGED)
+        return;
+    wiimote->hid_logged++;
+    memcpy(d, data, MIN2(size, sizeof(d)));
+    if (d[0] == OUTPUT_REPORT_ID_WRITE_DATA)
+        dbglog(DL_HID, d[0] | channel, d[3] << 8 | d[4], d[2] << 8 | d[5]);
+    else if (d[0] == OUTPUT_REPORT_ID_READ_DATA)
+        dbglog(DL_HID, d[0] | channel, d[3] << 8 | d[4], d[2] << 8 | d[6]);
+    else
+        dbglog(DL_HID, d[0] | channel, d[1] << 8 | d[2], d[3] << 8 | d[4]);
 }
 
 static void handle_hid_intr_data_output(fake_wiimote_t *wiimote, const u8 *data, u16 size)
@@ -1350,9 +1381,13 @@ void fake_wiimote_handle_acl_data_out_request_from_host(fake_wiimote_t *wiimote,
                 break;
             case L2CAP_PSM_HID_CNTL:
                 /* TODO */
+                if (length > 1)
+                    log_hid(wiimote, 0x80, &payload[1], length - 1);
                 LOG_DEBUG("  PSM HID CNTL\n");
                 break;
             case L2CAP_PSM_HID_INTR:
+                if (length > 1)
+                    log_hid(wiimote, 0, &payload[1], length - 1);
                 if (payload[0] == ((HID_TYPE_DATA << 4) | HID_PARAM_OUTPUT))
                     handle_hid_intr_data_output(wiimote, &payload[1], length - 1);
                 break;

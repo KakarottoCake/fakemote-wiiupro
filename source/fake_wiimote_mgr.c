@@ -272,6 +272,7 @@ static bool fake_wiimote_mgr_handle_hci_cmd_disconnect(u16 hci_con_handle, u8 re
 
     /* Host wants disconnection to our fake wiimote. Disconnect */
     LOG_DEBUG("Host requested disconnection of fake Wiimote\n");
+    dbglog(DL_FAKE_DROPPED, wiimote - fake_wiimotes, reason, wiimote->up_ticks);
     /* A real Wiimote turns off when the host disconnects it: so does a
      * Bluetooth controller (before a game is launched, say) */
     if (wiimote->acl_state == ACL_STATE_LINKING && !wiimote->host_initiated)

@@ -35,6 +35,8 @@ the D-pad to change layout; the LEDs show which, with a short buzz.
 
 - A tap of the right stick click hides the pointer (as a Wii Remote pointed away from
   the screen) or brings it back. The Classic Controller layout starts with it hidden.
+- **Asked to press 1 + 2?** Press **HOME** on the Pro Controller instead (*Reconnect* in the
+  HOME Menu's Wii Remote Settings).
 - Holding R and moving the right stick tilts the Wii Remote instead of pointing with it.
 - R3 with L (or ZL) raises the pointer's resting point and range, R3 with R (or ZR) lowers
   them (tap or hold), until the game is closed: games differ in where the middle is (nothing needed in
@@ -48,7 +50,9 @@ the D-pad to change layout; the LEDs show which, with a short buzz.
 ## Installation
 Download a release and follow its README. In short: copy `promote.wps` to
 `wiiu/environments/aroma/plugins` on the SD card and restart the console. It's an Aroma
-plugin (`wiiu-plugin/`) that brings ProMote into all of Wii mode; nothing is installed there.
+plugin (`wiiu-plugin/`) that brings ProMote into all of Wii mode, and into the Wii games on the
+Wii U Menu (eShop games and Wii VC injects); nothing is installed there. If such a game asks,
+choose the Wii Remote, not the GamePad: in GamePad mode the controller doesn't connect.
 
 **Not on Aroma? Use [v0.3](https://github.com/yossariano/fakemote-wiiupro/releases).** Up to
 then ProMote was a cIOS for one slot, with an installer for it. The plugin stays out of such a

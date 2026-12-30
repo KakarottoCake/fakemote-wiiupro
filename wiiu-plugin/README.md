@@ -1,19 +1,22 @@
 # ProMote as an Aroma plugin
 
-`promote.wps` brings ProMote into every IOS that Wii mode starts, with no cIOS slot of its
-own. It writes nothing to the console's storage: all of it is in memory, made anew at each
+`promote.wps` brings ProMote into every IOS that Wii mode starts, and into the Wii games on
+the Wii U Menu (Wii VC: eShop games and injects), with no cIOS slot of its own. It writes nothing to the console's storage: all of it is in memory, made anew at each
 start of the console.
 
-- `src/main.cpp`: at the console's start, reads Wii mode's boot program (`c2w.img`) from the
-  console, has it changed, and puts the copy on the system's RAM disk. The settings.
-- `src/c2w_patch.c`: checks that file by its SHA-1 and puts the hook into it. Another
+- `src/main.cpp`: at the console's start, reads the two boot programs (`c2w.img`: Wii mode's and
+  Wii VC's) from the console, has them changed, and puts the copies on the system's RAM disk.
+  The settings.
+- `src/c2w_patch.c`: checks each file by its SHA-1 and puts the hook into it. Another
   version is refused. The console's key is read for this at run time and never kept.
-- `src/mcp_switch.h`: makes the system start Wii mode with the copy, or with its own again.
+- `src/mcp_switch.h`: makes the system start each with its copy, or with its own again.
   Each word is checked first: unknown ones are left alone and the plugin stays off.
 - `src/slot_scan.c`: finds the cIOS slots that have a fakemote or ProMote of their own.
-- `hook/`: what goes into the boot program. Each IOS hands it on to the next one, and
+- `hook/`: what goes into the boot programs. In Wii mode (`hook.c`) each IOS hands it on to the next one, and
   starts ProMote with the console's Bluetooth module (OH1). It stays out of the slots
-  found above, and out of Nintendont unless set otherwise.
+  found above, and out of Nintendont unless set otherwise. A Wii VC game brings its whole
+  IOS in one image (`fw.img`): `vc.c` adds ProMote to that in memory, and `vc.S` puts it back
+  when a game makes that IOS start again. An image it doesn't know is left as it is.
 
 ## Building
 
@@ -30,7 +33,8 @@ portlib) and [libmocha](https://github.com/wiiu-env/libmocha).
 
 `test/` has checks for a PC. They need files from your own console, which are Nintendo's
 and not to be passed on: none are here. `emu.py` (Python with unicorn) runs the real boot
-program and IOS kernels through chains of IOS changes.
+program and IOS kernels through chains of IOS changes, `vc_emu.py` a Wii VC image's start and
+restarts.
 
 ## Log
 

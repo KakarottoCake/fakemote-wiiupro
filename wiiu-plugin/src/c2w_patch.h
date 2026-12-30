@@ -4,13 +4,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* The stock file's SHA-1 of the body, as its header has it */
-extern const uint8_t c2w_stock_sha1[20];
-/* Patches plain Wii mode's c2w.img (encrypted, as on the console) in place.
- * own: the IOS slots ProMote stays out of, a bit each (slot_scan.h).
- * not_nintendont: and out of Nintendont.
+/* The two boot files, both called c2w.img: title 10004000's, for plain Wii mode, and
+ * 10004001's, for Wii VC titles */
+enum { C2W_WII, C2W_WII_VC };
+/* Patches one of them (encrypted, as on the console) in place.
+ * expect_sha1: of its body; NULL: Nintendo's. (Another: for ../test only)
+ * For plain Wii mode (else not used), own: the IOS slots ProMote stays out of, a bit
+ * each (slot_scan.h); not_nintendont: and out of Nintendont.
  * 0, or a negative step number; the buffer isn't to be used then. */
-int c2w_patch(uint8_t *img, size_t size, const uint8_t key[16], const uint8_t expect_sha1[20],
+int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const uint8_t *expect_sha1,
               const uint32_t own[8], int not_nintendont);
 #ifdef __cplusplus
 }

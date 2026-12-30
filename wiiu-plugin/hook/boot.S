@@ -7,31 +7,44 @@
  *  - which are 0x01200000 and 0x01000000 to the Wii, at the end */
     .syntax unified
     .arm
+#ifdef WII_VC                    /* (the Wii VC's boot program, OSv1: at 0xECE8, 0xFFFF64E4) */
+    .set COPY, 0xFFFF0DBC
+    .set MOVE, 0xFFFF0D24
+    .set CHANGE, 0xFFFF5DB4
+#define NEXT r5                 /* what it has put into MEM0 so far ends here */
+#else
     .set COPY, 0xFFFF0D9C       /* (to, from, bytes) */
     .set MOVE, 0xFFFF0D04       /* same, and clears what it was copied from */
     .set CHANGE, 0xFFFF5BF0
+#define NEXT r6
+#endif
     .global _start, boot_a, boot_b, boot_c
 _start:
 /* In place of its call of CHANGE */
 boot_a:
     push {r4, lr}
     ldr r0, =0x082D0000
+    cmp NEXT, r0                /* no room: not brought along (boot_c sees that) */
+    bhi 1f
     mov r1, #0x01700000
     ldr r2, words
     lsl r2, r2, #2
     bl COPY
-    pop {r4, lr}
+1:  pop {r4, lr}
     b CHANGE
 /* In place of its call of MOVE for the first IOS' image */
 boot_b:
-    push {r4, lr}
+    push {r2, r4, r5, lr}
     bl MOVE
+    ldr r2, [sp]
+    cmp r2, #0x200000           /* the image is that big: the same */
+    bhi 1f
     mov r0, #0x01A00000
     ldr r1, =0x082D0000
     ldr r2, words
     lsl r2, r2, #2
     bl COPY
-    pop {r4, pc}
+1:  pop {r2, r4, r5, pc}
 /* In place of its "mov r2, #0x01000000" at the end (MMU and caches off by then):
  * if they are there, whole, they are called */
 boot_c:

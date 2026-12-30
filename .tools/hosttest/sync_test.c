@@ -486,6 +486,25 @@ int main(void)
         e = next_data(0x0043);
         CHECK(e && e[9] == INPUT_REPORT_ID_ACK && e[12] == OUTPUT_REPORT_ID_WRITE_DATA && e[13] == 0,
               "register writes ACKed");
+        /* A chip that isn't there: no answer from it, and so an error, as from a
+         * Wii Remote without a MotionPlus (The Last Story hangs up on zeros) */
+        rd.space = ADDRESS_SPACE_I2C_BUS;
+        rd.slave_address = 0x53;
+        rd.address = 0x00F0;
+        rd.size = 16;
+        acl_rd = n_acl;
+        OUT(OUTPUT_REPORT_ID_READ_DATA, &rd, sizeof(rd));
+        e = next_data(0x0043);
+        CHECK(e && e[9] == INPUT_REPORT_ID_READ_DATA_REPLY && e[12] >> 4 == ERROR_CODE_NACK, "no MotionPlus: a read of it fails");
+        memset(&wr, 0, sizeof(wr));
+        wr.space = ADDRESS_SPACE_I2C_BUS;
+        wr.slave_address = 0x53;
+        wr.address = 0x00FE;
+        wr.size = 1;
+        acl_rd = n_acl;
+        OUT(OUTPUT_REPORT_ID_WRITE_DATA, &wr, sizeof(wr));
+        e = next_data(0x0043);
+        CHECK(e && e[9] == INPUT_REPORT_ID_ACK && e[13] == ERROR_CODE_NACK, "and a write to it");
         acl_rd = n_acl;
         u8 sd[21] = { 20 << 3, 0x77, 0xF0 };
         OUT(OUTPUT_REPORT_ID_SPEAKER_DATA, sd, 21);

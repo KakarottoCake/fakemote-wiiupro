@@ -1,10 +1,11 @@
 /* ProMote as an Aroma plugin: brings the Wii U Pro Controller module into every IOS
  * Wii mode starts, with nothing installed in Wii mode.
  *
- * At the console's start it reads the program that starts Wii mode (c2w.img) from the
- * console, puts the hook and the module into a copy of it on the system's RAM disk
- * (c2w_patch.c, ../hook), and makes the system use that copy (mcp_switch.h). It writes
- * nothing to the console's storage; all of it is gone at the next restart. */
+ * At the console's start it reads the two programs that start Wii mode (c2w.img: one for
+ * plain Wii mode, one for Wii VC titles) from the console, puts the hook and the module
+ * into copies of them on the system's RAM disk (c2w_patch.c, ../hook), and makes the
+ * system use those copies (mcp_switch.h). It writes nothing to the console's storage; all
+ * of it is gone at the next restart. */
 #include "c2w_patch.h"
 #include "slot_scan.h"
 #include <coreinit/filesystem_fsa.h>
@@ -24,7 +25,7 @@
 
 WUPS_PLUGIN_NAME("ProMote");
 WUPS_PLUGIN_DESCRIPTION("Wii U Pro Controller in Wii mode");
-WUPS_PLUGIN_VERSION("v0.4 beta 1");
+WUPS_PLUGIN_VERSION("v0.4");
 WUPS_PLUGIN_AUTHOR("yossariano, on fakemote by xerpi");
 WUPS_PLUGIN_LICENSE("GPLv2");
 WUPS_USE_WUT_DEVOPTAB();
@@ -42,9 +43,10 @@ WUPS_USE_STORAGE("promote");
 #define SLC_MOUNT  "/vol/promote_slc"
 #define CMPT_DEV   "/dev/slccmpt01" /* Wii mode's: only read */
 #define CMPT_MOUNT "/vol/promote_cmpt"
-#define STOCK_PATH SLC_MOUNT "/sys/title/00050010/10004000/code/c2w.img"
-/* MCP's /vol/system_ram is the disk's folder "sys": its /vol/system_ram/c2w.img */
-#define RAM_PATH   RAM_MOUNT "/sys/c2w.img"
+/* By C2W_WII, C2W_WII_VC. (MCP's /vol/system_ram is the RAM disk's folder "sys") */
+static const char *const stock_path[2] = { SLC_MOUNT "/sys/title/00050010/10004000/code/c2w.img",
+                                           SLC_MOUNT "/sys/title/00050010/10004001/code/c2w.img" };
+static const char *const ram_path[2] = { RAM_MOUNT "/sys/c2w.img", RAM_MOUNT "/sys/c2v.img" };
 #define ROOM       0x100000 /* free on the RAM disk, at least */
 
 static char log_text[3000];
@@ -86,11 +88,12 @@ static void write_log(bool failed)
 /* The settings, kept on the SD card */
 #define KEY_ENABLED    "enabled"
 #define KEY_NINTENDONT "leave_nintendont"
-static bool enabled = true, leave_nintendont = true;
+#define KEY_WII_VC     "wii_vc"
+static bool enabled = true, leave_nintendont = true, in_wii_vc = true;
 static bool settings_changed, file_settings_changed;
 
-static bool file_ready;         /* our file is on the RAM disk, whole */
-static const char *problem;     /* why not, for the settings menu */
+static bool file_ready[2];      /* our files are on the RAM disk, whole */
+static const char *problem[2];  /* why not, for the settings menu */
 static uint32_t own_slots[8];   /* those with a ProMote of their own */
 static bool slots_known;
 
@@ -174,7 +177,7 @@ static void find_own_slots(FSAClientHandle fsa)
 }
 
 /* Nintendo's file from this console, changed by c2w_patch(). NULL: see problem */
-static uint8_t *changed_file(FSAClientHandle fsa, size_t *size)
+static uint8_t *changed_file(FSAClientHandle fsa, int which, size_t *size)
 {
     WiiUConsoleOTP otp;
     uint8_t *img = nullptr;
@@ -183,23 +186,23 @@ static uint8_t *changed_file(FSAClientHandle fsa, size_t *size)
 
     note("  " SLC_DEV ": mount %d", (int)r);
     if (r == FS_ERROR_OK) {
-        img = read_file(fsa, STOCK_PATH, 0, size);
+        img = read_file(fsa, stock_path[which], 0, size);
         note("  unmount %d", (int)FSAUnmount(fsa, SLC_MOUNT, FSA_UNMOUNT_FLAG_NONE));
     }
     if (!img) {
-        problem = "the boot file wasn't read";
+        problem[which] = "the boot file wasn't read";
         return nullptr;
     }
     if (Mocha_ReadOTP(&otp) != MOCHA_RESULT_SUCCESS) {
-        problem = "no access to the console's key";
+        problem[which] = "no access to the console's key";
         free(img);
         return nullptr;
     }
-    p = c2w_patch(img, *size, otp.wiiUBank.starbuckAncastKey, c2w_stock_sha1, own_slots, leave_nintendont);
+    p = c2w_patch(which, img, *size, otp.wiiUBank.starbuckAncastKey, nullptr, own_slots, leave_nintendont);
     memset(&otp, 0, sizeof(otp));
     note("  %u bytes, patch: %d", (unsigned)*size, p);
     if (p != 0) {
-        problem = "another version of the boot file";
+        problem[which] = "another version of the boot file";
         free(img);
         return nullptr;
     }
@@ -207,7 +210,7 @@ static uint8_t *changed_file(FSAClientHandle fsa, size_t *size)
 }
 
 /* The changed file to the RAM disk, checked */
-static bool make_file(FSAClientHandle fsa)
+static bool make_file(FSAClientHandle fsa, int which)
 {
     uint8_t *img = nullptr, *back = nullptr;
     size_t size = 0, size2 = 0;
@@ -217,71 +220,79 @@ static bool make_file(FSAClientHandle fsa)
     FSError r = FSAMount(fsa, RAM_DEV, RAM_MOUNT, FSA_MOUNT_FLAG_LOCAL_MOUNT, nullptr, 0);
 
     note("  " RAM_DEV ": mount %d", (int)r);
-    problem = "no RAM disk";
+    problem[which] = "no RAM disk";
     if (r != FS_ERROR_OK)
         return false;
     r = FSAGetFreeSpaceSize(fsa, RAM_MOUNT, &room);
     note("  its room: %u KB (%d)", (unsigned)(room / 1024), (int)r);
-    if (r == FS_ERROR_OK && room >= ROOM && (img = changed_file(fsa, &size))) {
-        problem = "the RAM disk wasn't written";
-        r = FSAOpenFileEx(fsa, RAM_PATH, "w", (FSMode)0x666, FS_OPEN_FLAG_NONE, 0, &f);
+    if (r == FS_ERROR_OK && room >= ROOM && (img = changed_file(fsa, which, &size))) {
+        problem[which] = "the RAM disk wasn't written";
+        r = FSAOpenFileEx(fsa, ram_path[which], "w", (FSMode)0x666, FS_OPEN_FLAG_NONE, 0, &f);
         if (r == FS_ERROR_OK) {
             r = FSAWriteFile(fsa, img, 1, size, f, 0);
             FSACloseFile(fsa, f);
-            back = read_file(fsa, RAM_PATH, 0, &size2);
+            back = read_file(fsa, ram_path[which], 0, &size2);
             ok = r == (FSError)size && back && size2 == size && memcmp(back, img, size) == 0;
         }
-        note("  " RAM_PATH ": written %d, read back %s", (int)r, ok ? "the same" : "NOT the same");
+        note("  %s: written %d, read back %s", ram_path[which], (int)r, ok ? "the same" : "NOT the same");
     }
     free(back);
     free(img);
     note("  unmount %d", (int)FSAUnmount(fsa, RAM_MOUNT, FSA_UNMOUNT_FLAG_NONE));
     if (ok)
-        problem = nullptr;
+        problem[which] = nullptr;
     return ok;
 }
 
-/* Makes it as the settings say. make: the file (again) too; scan: and what goes in it */
+/* Makes it as the settings say. make: the files (again) too; scan: and what goes in them */
 static void apply(bool make, bool scan)
 {
-    bool good;
+    const bool want[2] = { enabled, enabled && in_wii_vc };
+    bool all_good = true;
 
     if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS) {
-        problem = "Mocha isn't available";
-        note("%s", problem);
+        problem[0] = problem[1] = "Mocha isn't available";
+        note("%s", problem[0]);
         write_log(true);
         return;
     }
     if (make) {
         FSAClientHandle fsa;
+        bool good[2];
 
-        file_ready = false;
-        problem = "another system version, or another plugin changed the same place";
-        /* (Nothing is to point to the file while it's written) */
-        good = switch_to(false, false);
-        note("Nintendo's boot file in use: %s", good ? "yes" : "NOT KNOWN");
+        /* (Nothing is to point to the files while they're written) */
+        for (int i = 0; i < 2; i++) {
+            file_ready[i] = false;
+            problem[i] = "another system version, or another plugin changed the same place";
+            good[i] = switch_to(i, false, false);
+            note("Nintendo's boot file %d in use: %s", i, good[i] ? "yes" : "NOT KNOWN");
+        }
         FSAInit();
         fsa = FSAAddClient(nullptr);
-        if (good && (fsa <= 0 || Mocha_UnlockFSClientEx(fsa) != MOCHA_RESULT_SUCCESS)) {
-            problem = "no access to the storage";
-            note("%s", problem);
-        } else if (good) {
+        if (fsa <= 0 || Mocha_UnlockFSClientEx(fsa) != MOCHA_RESULT_SUCCESS) {
+            problem[0] = problem[1] = "no access to the storage";
+            note("%s", problem[0]);
+        } else {
             if (scan)
                 find_own_slots(fsa);
-            file_ready = make_file(fsa);
+            for (int i = 0; i < 2; i++)
+                file_ready[i] = good[i] && make_file(fsa, i);
         }
         if (fsa > 0)
             FSADelClient(fsa);
     }
-    good = switch_to(enabled && file_ready, file_ready);
-    note("setting: %s, Nintendont: %s, file: %s, switch: %s", enabled ? "on" : "off",
-         leave_nintendont ? "left alone" : "too", file_ready ? "ready" : problem, good ? "done" : "FAILED");
-    if (good && file_ready)
-        problem = nullptr;
-    else if (!good && file_ready)
-        problem = "the system software wasn't changed";
+    note("Nintendont: %s", leave_nintendont ? "left alone" : "too");
+    for (int i = 0; i < 2; i++) {
+        const bool good = switch_to(i, want[i] && file_ready[i], file_ready[i]);
+
+        note("%s: %s, file: %s, switch: %s", i ? "Wii VC" : "Wii mode", want[i] ? "on" : "off",
+             file_ready[i] ? "ready" : problem[i], good ? "done" : "FAILED");
+        if (file_ready[i])
+            problem[i] = good ? nullptr : "the system software wasn't changed";
+        all_good = all_good && good && file_ready[i];
+    }
     Mocha_DeInitLibrary();
-    write_log(!good || !file_ready);
+    write_log(!all_good);
 }
 
 static void enabled_changed(ConfigItemBoolean *, bool value)
@@ -298,6 +309,13 @@ static void nintendont_changed(ConfigItemBoolean *, bool value)
     WUPSStorageAPI_StoreBool(nullptr, KEY_NINTENDONT, value);
 }
 
+static void wii_vc_changed(ConfigItemBoolean *, bool value)
+{
+    in_wii_vc = value;
+    settings_changed = true;
+    WUPSStorageAPI_StoreBool(nullptr, KEY_WII_VC, value);
+}
+
 static WUPSConfigAPICallbackStatus menu_opened(WUPSConfigCategoryHandle root)
 {
     char line[160];
@@ -305,12 +323,15 @@ static WUPSConfigAPICallbackStatus menu_opened(WUPSConfigCategoryHandle root)
 
     WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_ENABLED, "Pro Controller in Wii mode", true, enabled,
                                           enabled_changed, "on", "off");
+    WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_WII_VC, "In Wii games on the Wii U Menu", true, in_wii_vc,
+                                          wii_vc_changed, "on", "off");
     WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_NINTENDONT, "In Nintendont", true, leave_nintendont,
                                           nintendont_changed, "Nintendont's own support", "ProMote");
-    if (problem) {
-        snprintf(line, sizeof(line), "NOT WORKING: %s", problem);
-        WUPSConfigItemStub_AddToCategory(root, line);
-    }
+    for (int i = 0; i < 2; i++)
+        if (problem[i]) {
+            snprintf(line, sizeof(line), "%s NOT WORKING: %s", i ? "Wii U Menu games:" : "Wii mode:", problem[i]);
+            WUPSConfigItemStub_AddToCategory(root, line);
+        }
     if (!slots_known) {
         WUPSConfigItemStub_AddToCategory(root, "Slots 200-255 left alone: they couldn't be checked");
     } else {
@@ -341,6 +362,8 @@ INITIALIZE_PLUGIN()
         enabled = true;
     if (WUPSStorageAPI_GetBool(nullptr, KEY_NINTENDONT, &leave_nintendont) != WUPS_STORAGE_ERROR_SUCCESS)
         leave_nintendont = true;
+    if (WUPSStorageAPI_GetBool(nullptr, KEY_WII_VC, &in_wii_vc) != WUPS_STORAGE_ERROR_SUCCESS)
+        in_wii_vc = true;
     WUPSConfigAPI_Init(options, menu_opened, menu_closed);
     apply(true, true);
 }

@@ -50,6 +50,8 @@ typedef struct fake_wiimote_t {
      * it became discoverable (until the stack connects to it), then since the
      * connection (until the HID channels are open) */
     u16 setup_ticks;
+    u8 up_ticks;   /* since its HID channels opened, up to 255 */
+    u8 hid_logged; /* what the stack sent it that is in the log */
     /* The stack connected to it (Create_Connection): the stack opens the
      * channels. Otherwise the fake Wiimote does. */
     bool host_initiated;

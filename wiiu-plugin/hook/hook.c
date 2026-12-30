@@ -133,6 +133,7 @@ struct payload {
     u32 text_at, text_len, data_at, data_len, data_mem;
     u32 recv, reply;    /* the jumps OH1 is to branch to */
     u32 record;         /* where it wants a copy of the state */
+    u32 host;           /* its word for where OH1 has its queue (vc.c) */
     u32 note[10];       /* its thread, as IOS' own modules tell theirs */
     u32 body[];
 };

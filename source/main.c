@@ -76,6 +76,11 @@ int orig_msg_queueid;
 /* The hook that started us puts a copy of its record here (wiiu-plugin/hook/hook.c);
  * told by fakemote_veneers. (Not in .bss' first use by us: it's written before) */
 u32 hook_record[20] __attribute__((used));
+/* Where OH1 keeps its queue's number: in a Wii VC title's IOS, another build of it,
+ * the plugin puts another address here (wiiu-plugin/hook/vc.c). Not zero, so it's in
+ * .data, which the image brings along */
+u32 host_queue __attribute__((used, section(".data"))) = OH1_DEV_OH1_QUEUEID_ADDR;
+#define IN_WII_VC (*(volatile u32 *)&host_queue != OH1_DEV_OH1_QUEUEID_ADDR)
 #endif
 
 #ifdef FAKEMOTE_STATIC_HOOKS
@@ -826,7 +831,7 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
         return os_message_queue_receive(queueid, (void *)ret_msg, flags);
     /* (We run in OH1's thread here: its data is ours to read) */
     if (!queue_known) {
-        orig_msg_queueid = *(volatile int *)OH1_DEV_OH1_QUEUEID_ADDR;
+        orig_msg_queueid = *(volatile int *)*(volatile u32 *)&host_queue;
         queue_known = true;
     }
 #endif
@@ -851,6 +856,12 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
         } else if (recv_data == 0xcafef00d) {
             *ret_msg = (ipcmessage *)0xcafef00d;
             break;
+#ifdef FAKEMOTE_STATIC_HOOKS
+        } else if (IN_WII_VC && (recv_data - 1 <= 0x34 || recv_data == 0xaaaaaaaa)) {
+            /* The Wii VC's own, for the GamePad: numbers, not messages. OH1's to handle */
+            *ret_msg = (ipcmessage *)recv_data;
+            break;
+#endif
         } else if (recv_data == (uintptr_t)&periodic_timer_cookie) {
             /* 20 s in, once: save the log in a game or channel, where a failure
              * may leave no DS4 to save it (it saves when one connects). Not in
@@ -1106,8 +1117,9 @@ asm(".pushsection .veneers, \"ax\", %progbits\n"
     "    ldr pc, [pc, #-4]\n"
     "    .word OH1_IOS_ResourceReply_hook\n"
     "    .ascii \"FKMV\"\n"
-    "    .word 2\n"
+    "    .word 3\n"
     "    .word hook_record\n"
+    "    .word host_queue\n"
     ".popsection\n");
 
 

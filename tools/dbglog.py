@@ -235,6 +235,18 @@ def describe(code, a, b, c):
         if a >= 12:
             return "plugin         " + ("read routine", "map routine", "mirror routine", "times OH1 was started", "times ProMote was started with it", "last result (0: good)", "IOS starts with ProMote (bit 1: the first)", "last failure (IOS start << 16 | step)")[a - 12] + f": 0x{v:08X}"
         return f"plugin         version record {a - 4}: 0x{v:08X} (IOS{v >> 16} v{v & 0xFFFF})"
+    if code == 63:
+        ch = " (control channel)" if a & 0x80 else ""
+        n = a & 0x7F
+        if n in (0x16, 0x17):
+            chip = {0: "EEPROM", 0xA2: "speaker", 0xA4: "extension", 0xA6: "MotionPlus", 0xB0: "camera"}.get(c >> 8, f"chip 0x{c >> 8:02X}")
+            return f"stack asks     {'write' if n == 0x16 else 'read'} {c & 0xFF} bytes, {chip} 0x{b:04X}{ch}"
+        names = {0x10: "rumble", 0x11: "LEDs", 0x12: "report mode", 0x13: "IR", 0x14: "speaker on/off", 0x15: "status", 0x18: "sound", 0x19: "mute", 0x1A: "IR 2"}
+        return f"stack asks     {names.get(n, f'report 0x{n:02X}')}: {b:04X} {c:04X}{ch}"
+    if code == 64:
+        return f"ANSWERED ERROR report 0x{a:02X}, error {b}, address 0x{c:04X}"
+    if code == 65:
+        return f"STACK DROPS    fake Wiimote {a}, reason 0x{b:02X}, {c * 5} ms after its channels opened"
     if code == 62:
         return f"channel answer fake Wiimote {a}: " + {1: 'wait', 2: 'PSM refused', 3: 'REFUSED (security)', 4: 'refused (no room)'}.get(b, f'result {b}') + f", status {c}"
     if code == 61:
