@@ -115,7 +115,8 @@ static int stack_flushes;
 void bt_ds4_platform_flush_stack_queues(void) { stack_flushes++; }
 
 /* ---- input devices ---- */
-struct input_device_t { int id; fake_wiimote_t *w; bool want_sync; int resumed; };
+struct input_device_t { int id; fake_wiimote_t *w; bool want_sync; int resumed; bool own; bdaddr_t addr; };
+bool input_device_own_address(const input_device_t *d, bdaddr_t *b) { if (d->own) *b = d->addr; return d->own; }
 static input_device_t devs[2] = { { .id = 0 }, { .id = 1 } };
 static bool present[2];
 input_device_t *input_device_get_unassigned(void)

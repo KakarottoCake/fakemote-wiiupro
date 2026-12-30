@@ -40,6 +40,8 @@ typedef struct {
 
 typedef struct fake_wiimote_t {
     bool active;
+    /* Its number: the address needn't say (see fake_wiimote_mgr.c, use_own_address) */
+    u8 index;
     bdaddr_t bdaddr;
     /* Bluetooth connection state */
     u16 hci_con_handle;

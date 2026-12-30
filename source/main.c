@@ -24,6 +24,12 @@
 #include "utils.h"
 
 /* OH1 module hook information */
+#if defined(FAKEMOTE_STATIC_HOOKS) && defined(FAKEMOTE_WIIU_ONLY)
+/* In whichever IOS the game asked for: nothing of ours opens /dev/usb/hid there (a
+ * game's own USB accessories; and it isn't the same in all of them) */
+#define NO_USB_CONTROLLERS 1
+#endif
+
 #define OH1_IOS_ReceiveMessage_ADDR1 0x138b365c
 #define OH1_IOS_ResourceReply_ADDR1  0x138b36f4
 #define OH1_IOS_ReceiveMessage_ADDR2 0x138b366c
@@ -66,6 +72,12 @@ char *moduleName = "TST";
 
 /* Queue ID created by OH1 that receives ipcmessages from /dev/usb/oh1 */
 int orig_msg_queueid;
+#ifdef FAKEMOTE_STATIC_HOOKS
+/* The hook that started us puts a copy of its record here (wiiu-plugin/hook/hook.c);
+ * told by fakemote_veneers. (Not in .bss' first use by us: it's written before) */
+u32 hook_record[20] __attribute__((used));
+#endif
+
 #ifdef FAKEMOTE_STATIC_HOOKS
 /* Friivolution's build: set once init() is done, the hooks pass calls through
  * until then; OH1's queue is read by the first hooked call (see main()) */
@@ -845,25 +857,14 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
              * the Homebrew Channel's apps (WiiFlow, PairMyDS4, title LULZ):
              * those run right after a failing game and would overwrite its log */
             u32 now = dbglog_tick();
-#ifdef FAKEMOTE_DRC_PROBE
-            /* Is the Wii U GamePad's state here to read? Homebrew finds it (in
-             * a Wii U "Wii VC" launch) by a pointer in OH1, this module's
-             * host: 0x138BB004 at 0x138B2964 or 0x138B2564. Logged 3, 10 and
-             * 19 s in: the two words, then the 32 bytes there if either is
-             * that pointer. */
-            if (now == 3 * 200 || now == 10 * 200 || now == 19 * 200) {
-                static const u32 *const sig[2] = { (const u32 *)0x138B2964,
-                                                   (const u32 *)0x138B2564 };
-                bool found = false;
-                for (int i = 0; i < 2; i++) {
-                    u32 v = *sig[i];
-                    dbglog(DL_DRC, i, v >> 16, v);
-                    found |= v == 0x138BB004;
-                }
-                for (int i = 0; found && i < 8; i++) {
-                    u32 v = ((const u32 *)0x138BB004)[i];
-                    dbglog(DL_DRC, 2 + i, v >> 16, v);
-                }
+#ifdef FAKEMOTE_STATIC_HOOKS
+            /* Which IOS this is, and how the plugin's hook got here: for the
+             * log, should it be asked for */
+            if (now == 3 * 200 && hook_record[0] == 0x524C484B /* "RLHK" */) {
+                const u8 words[] = { 1, 4 + ((hook_record[1] - 1) & 7), 16, 19 };
+
+                for (int i = 0; i < 4; i++)
+                    dbglog(DL_HOOK, words[i], hook_record[words[i]] >> 16, hook_record[words[i]]);
             }
 #endif
             /* (And a minute in: what a controller connected since did.)
@@ -879,7 +880,9 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
                 if (title != 0x000100014C554C5AULL)
                     dbglog_save(false);
             }
+#ifndef NO_USB_CONTROLLERS
             egc_handle_events();
+#endif
             input_devices_tick();
             bt_ds4_tick();
             if (num_held_acl && ++held_acl_out_ticks > HELD_ACL_MAX_TICKS) {
@@ -1074,7 +1077,9 @@ static int ensure_initalized(void)
         hci_state_reset();
         input_devices_init();
         fake_wiimote_mgr_init();
+#ifndef NO_USB_CONTROLLERS
         egc_initialize(input_device_handle_added, input_device_handle_removed, NULL);
+#endif
 
         initialized = 1;
     }
@@ -1101,7 +1106,8 @@ asm(".pushsection .veneers, \"ax\", %progbits\n"
     "    ldr pc, [pc, #-4]\n"
     "    .word OH1_IOS_ResourceReply_hook\n"
     "    .ascii \"FKMV\"\n"
-    "    .word 1\n"
+    "    .word 2\n"
+    "    .word hook_record\n"
     ".popsection\n");
 
 
@@ -1257,6 +1263,10 @@ static void read_bt_pro_list(const u8 *conf_buffer)
         /* "Nintendo RVL-CNT-01-UC", as Nintendont tells them */
         for (int k = 0; k + 3 <= (int)sizeof(dev->name) && dev->name[k]; k++)
             pro |= dev->name[k] == '-' && dev->name[k + 1] == 'U' && dev->name[k + 2] == 'C';
+        /* (The active ones have no names: a Wii U Pro Controller may be one
+         * of them, and nothing here says so) */
+        if (!dev->name[0])
+            continue;
         if (pro && i < num)
             bt_ds4_add_pro(bdaddr.b);
         else if (!pro) {

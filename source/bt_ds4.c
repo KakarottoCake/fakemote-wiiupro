@@ -32,6 +32,7 @@
 /* HCI event codes */
 #define EV_CON_COMPL                    0x03
 #define EV_CON_REQ                      0x04
+#define HCI_ERR_LOCAL_HOST_TERMINATED   0x16
 #define EV_DISCON_COMPL                 0x05
 #define EV_AUTH_COMPL                   0x06
 #define EV_REMOTE_NAME_REQ_COMPL        0x07
@@ -391,9 +392,21 @@ static int num_listed;
  * in -UC), then those taken on trial (bt_ds4_filter_hci_event(), EV_CON_REQ) */
 static u8 pro_listed[BT_PRO_MAX_LISTED][6];
 static int num_pro, num_pro_paired;
-/* The stack's own devices (Wii Remotes, the Balance Board), never taken */
+/* The stack's own devices, not taken: the console's paired ones first (Wii
+ * Remotes, the Balance Board), then those seen connecting to the stack */
 static u8 stack_devs[BT_STACK_MAX_DEVS][6];
-static int num_stack_devs;
+static int num_stack_devs, num_stack_paired;
+/* The last connection left to the stack. One it drops at once isn't a device of
+ * its own: it's taken on trial the next time (see stack_turned_away()) */
+#define TURNED_AWAY_TICKS (1 * 200)
+#define MAX_RETAKES       16
+static struct {
+    u8 bdaddr[6];
+    u16 handle;
+    u32 since;
+    bool up;
+} stack_conn;
+static u8 num_retakes;
 /* Unlisted controllers that weren't Wii U Pro Controllers: the stack's next time */
 #define MAX_DENIED 4
 static u8 denied[MAX_DENIED][6];
@@ -578,6 +591,44 @@ static bool pro_take_unlisted(const u8 *bdaddr, const u8 *cod)
     }
     memcpy(pro_listed[num_pro++], bdaddr, 6);
     return true;
+}
+
+static void stack_dev_add(const u8 *bdaddr)
+{
+    if (num_stack_devs == BT_STACK_MAX_DEVS || in_list(stack_devs, num_stack_devs, bdaddr))
+        return;
+    memcpy(stack_devs[num_stack_devs++], bdaddr, 6);
+}
+
+/* Why a peripheral's request is left to the stack, for the log */
+static u8 pro_why_not(const u8 *bdaddr, const u8 *cod)
+{
+    return (in_list(stack_devs, num_stack_paired, bdaddr) ? 1 : 0) |
+           (in_list(stack_devs + num_stack_paired, num_stack_devs - num_stack_paired, bdaddr) ? 2 : 0) |
+           (in_list(denied, num_denied, bdaddr) ? 4 : 0) |
+           (num_pro == BT_PRO_MAX_LISTED ? 8 : 0) | ((cod[1] & 0x1f) != 0x05 ? 16 : 0);
+}
+
+/* The stack accepted a device and dropped it at once: it doesn't know it. A
+ * Wii U Pro Controller does this over and over when the console's list hasn't
+ * got it: from here on it can be taken on trial, whatever kept it from that */
+static void stack_turned_away(const u8 *bdaddr)
+{
+    if (!pro_enabled || num_retakes == MAX_RETAKES || in_list(stack_devs, num_stack_paired, bdaddr))
+        return;
+    num_retakes++;
+    for (int i = num_stack_paired; i < num_stack_devs; i++) {
+        if (memcmp(stack_devs[i], bdaddr, 6) == 0) {
+            num_stack_devs--;
+            if (i != num_stack_devs)
+                memcpy(stack_devs[i], stack_devs[num_stack_devs], 6);
+            break;
+        }
+    }
+    for (int i = 0; i < num_denied; i++)
+        if (memcmp(denied[i], bdaddr, 6) == 0)
+            memset(denied[i], 0, 6);
+    dbglog(DL_PRO, num_retakes, 10, bdaddr[0] << 8 | bdaddr[1]);
 }
 
 static conn_t *conn_by_bdaddr(const u8 *bdaddr)
@@ -2079,7 +2130,9 @@ void bt_ds4_audio_trials_reset(void)
 void bt_ds4_init(void)
 {
     num_listed = 0;
-    num_pro = num_pro_paired = num_stack_devs = 0;
+    num_pro = num_pro_paired = num_stack_devs = num_stack_paired = 0;
+    num_retakes = 0;
+    stack_conn.up = false;
     num_denied = next_denied = 0;
     memset(conns, 0, sizeof(conns));
     cmd_head = cmd_count = 0;
@@ -2139,9 +2192,22 @@ bool bt_ds4_add_pro(const u8 *bdaddr)
 
 void bt_ds4_add_stack_device(const u8 *bdaddr)
 {
-    if (num_stack_devs == BT_STACK_MAX_DEVS || in_list(stack_devs, num_stack_devs, bdaddr))
+    if (num_stack_paired != num_stack_devs)
         return;
-    memcpy(stack_devs[num_stack_devs++], bdaddr, 6);
+    stack_dev_add(bdaddr);
+    num_stack_paired = num_stack_devs;
+}
+
+bool bt_ds4_pro_address(const egc_input_device_t *device, u8 *bdaddr)
+{
+    for (int i = 0; i < BT_DS4_MAX_CONNECTIONS; i++) {
+        if (&conns[i].device == device && conns[i].kind == KIND_PRO &&
+            in_list(pro_listed, num_pro_paired, conns[i].bdaddr)) {
+            memcpy(bdaddr, conns[i].bdaddr, 6);
+            return true;
+        }
+    }
+    return false;
 }
 
 int bt_ds4_num_pro(void)
@@ -2443,6 +2509,7 @@ int bt_ds4_filter_hci_event(u8 *ev, int len)
                 queue_reject(p, HCI_ERR_LIMITED_RESOURCES);
                 return 0;
             }
+            dbglog(DL_PRO, pro_why_not(p, p + 6), 9, p[7] << 8 | p[6]);
             return len;
         }
         if (p[9] != HCI_LINK_ACL) {
@@ -2472,8 +2539,13 @@ int bt_ds4_filter_hci_event(u8 *ev, int len)
     case EV_CON_COMPL: /* status, handle, bdaddr, link type, encryption */
         /* A device the stack connected (one it just paired, say) is the stack's
          * from now on */
-        if (plen >= 10 && !is_listed(p + 3) && p[0] == 0)
-            bt_ds4_add_stack_device(p + 3);
+        if (plen >= 10 && !is_listed(p + 3) && p[0] == 0) {
+            stack_dev_add(p + 3);
+            memcpy(stack_conn.bdaddr, p + 3, 6);
+            stack_conn.handle = rd16(p + 1) & 0x0fff;
+            stack_conn.since = now_ticks;
+            stack_conn.up = true;
+        }
         if (plen < 10 || !is_listed(p + 3))
             return len;
         conn = conn_by_bdaddr(p + 3);
@@ -2550,8 +2622,15 @@ int bt_ds4_filter_hci_event(u8 *ev, int len)
             return 0;
         }
         conn = conn_by_handle(h);
-        if (!conn)
+        if (!conn) {
+            if (p[0] == 0 && stack_conn.up && stack_conn.handle == h) {
+                stack_conn.up = false;
+                if (p[3] == HCI_ERR_LOCAL_HOST_TERMINATED &&
+                    now_ticks - stack_conn.since < TURNED_AWAY_TICKS)
+                    stack_turned_away(stack_conn.bdaddr);
+            }
             return len;
+        }
         if (p[0] == 0) {
             conn_teardown(conn);
             /* A software stack's reset waits for the last one */

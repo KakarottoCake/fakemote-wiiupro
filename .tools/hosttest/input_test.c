@@ -100,6 +100,7 @@ static void init_dev(egc_input_device_t *d, const egc_device_description_t *desc
     d->state.gamepad.touch_points[1].x = -1;
 }
 
+bool bt_ds4_pro_address(const egc_input_device_t *d, u8 *b) { (void)d; (void)b; return false; }
 static fake_wiimote_t fakes[2];
 
 /* What the fake Wiimote manager does */
@@ -110,7 +111,8 @@ static input_device_t *assign(int fake)
         return NULL;
     memset(&fakes[fake], 0, sizeof(fakes[fake]));
     fakes[fake].active = true;
-    fakes[fake].bdaddr.b[5] = 0xD0 + fake;
+    fakes[fake].index = fake;
+    fakes[fake].bdaddr.b[5] = 0x8C; /* (a controller's own: its number doesn't come from there) */
     fakes[fake].input_device = in;
     input_device_assign_wiimote(in, &fakes[fake]);
     input_device_resume(in);

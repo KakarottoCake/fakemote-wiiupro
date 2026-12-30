@@ -22,6 +22,13 @@ clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -Wno-implicit-enum-enum-cast -
   sync_test.c $R/source/fake_wiimote.c $R/source/fake_wiimote_mgr.c $R/source/hci_state.c \
   $R/source/injmessage.c $R/source/wiimote_crypto.c $R/source/button_map.c -o sync_test
 ./sync_test
+clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -Wno-implicit-enum-enum-cast -Wno-unused-function \
+  -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+  -D__packed='__attribute__((packed))' -D'le16toh(x)=(x)' -D'htole16(x)=(x)' -include stddef.h \
+  -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
+  own_test.c $R/source/fake_wiimote.c $R/source/fake_wiimote_mgr.c $R/source/hci_state.c \
+  $R/source/injmessage.c $R/source/wiimote_crypto.c $R/source/button_map.c -o own_test
+./own_test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
   conf_test.c $R/source/conf.c -o conf_test

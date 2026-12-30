@@ -8,4 +8,5 @@ hosttest/input_test
 hosttest/sync_test
 hosttest/conf_test
 hosttest/pro_test
+hosttest/own_test
 hosttest/*.dSYM/

@@ -115,14 +115,22 @@ enum {
                           * 5 it asked for a link key (refused), 6 for a PIN (refused),
                           * 7 it didn't open its HID channels: opened by us,
                           * 8 its layout chosen (input_device.c): a: the LEDs shown for
-                          *   it, c: the buttons down, EGC's bits */
-    DL_DRC,              /* FAKEMOTE_DRC_PROBE (main.c): a: 0 and 1 the two places a
-                          * pointer to the GamePad's state may be, 2..9 the 32 bytes
-                          * there; b, c: the word's halves */
+                          *   it, c: the buttons down, EGC's bits,
+                          * 9 a request left to the stack (a: why, bits: 1 the stack's in
+                          *   the console's list, 2 seen connecting to it, 4 failed a
+                          *   trial, 8 no room, 16 not a peripheral; c: its class),
+                          * 10 the stack dropped a device at once: to be taken on trial
+                          *   from now on (a: how many times, c: its address' end) */
+    DL_HOOK,             /* started by the Wii U plugin: a: which word of its hook's record
+                          * (wiiu-plugin/hook/hook.c, struct state), b, c: its halves */
+    DL_FAKE_OWN,         /* a fake Wiimote takes its controller's own address (the stack
+                          * refused the fake one): a: fake Wiimote, b: the address' end */
+    DL_FAKE_CHN,         /* the stack's answer to a fake Wiimote's channel, not a plain yes:
+                          * a: fake Wiimote, b: result (1: wait), c: status */
 };
 
 /* Bumped with each build put on the card: the log says which one ran */
-#define FAKEMOTE_VERSION 79
+#define FAKEMOTE_VERSION 81
 
 void dbglog(u8 code, u8 a, u16 b, u16 c);
 /* Counts the periodic timer's 5 ms ticks; returns the count */

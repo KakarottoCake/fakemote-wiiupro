@@ -31,6 +31,25 @@ void fake_wiimote_mgr_inquiry(bool active)
     inquiry_reported = 0;
 }
 
+/* Homebrew (libogc) and Nintendo's stack read the console's list of paired controllers
+ * once, when they start: started before this module put the fake Wiimotes there, they
+ * refuse them (libogc the connection; Nintendo's its HID channel, once connected).
+ * A Wii U Pro Controller's own address is on the list, so its fake Wiimote is
+ * offered with that one next, and with the fake one again if that's refused too.
+ * (The controller's real connection is never shown to the stack: bt_ds4.c) */
+#define REFUSED_UNKNOWN 0x0E /* libogc's reason; Nintendo's stack has others */
+static bool use_own_address;
+
+/* The stack refused this fake Wiimote as it is: the other address next time */
+void fake_wiimote_mgr_not_wanted(const fake_wiimote_t *wiimote)
+{
+    bdaddr_t own;
+
+    if (wiimote->input_device && !wiimote->host_initiated &&
+        input_device_own_address(wiimote->input_device, &own))
+        use_own_address = bacmp(&wiimote->bdaddr, &own) != 0;
+}
+
 static bool in_sync_mode(void)
 {
     return inquiry_active || inquiry_quiet_ticks < INQUIRY_QUIET;
@@ -90,6 +109,12 @@ static inline void fake_wiimote_mgr_check_assign_input_devices(void)
         else
             input_device = NULL;
         if (input_device) {
+            bdaddr_t own;
+            bacpy(&fake_wiimotes[i].bdaddr, &FAKE_WIIMOTE_BDADDR(i));
+            if (!sync && use_own_address && input_device_own_address(input_device, &own)) {
+                bacpy(&fake_wiimotes[i].bdaddr, &own);
+                dbglog(DL_FAKE_OWN, i, own.b[1] << 8 | own.b[0], 0);
+            }
             input_device_assign_wiimote(input_device, &fake_wiimotes[i]);
             dbglog(DL_FAKE_ASSIGN, i, sync, 0);
             fake_wiimote_init_state(&fake_wiimotes[i], input_device);
@@ -155,7 +180,9 @@ static inline bool does_bdaddr_belong_to_fake_wiimote(const bdaddr_t *bdaddr, in
 {
     /* Check if the bdaddr belongs to a fake wiimote */
     for (int i = 0; i < MAX_FAKE_WIIMOTES; i++) {
-        if (bacmp(bdaddr, &fake_wiimotes[i].bdaddr) == 0) {
+        /* (A controller's own address is the fake Wiimote's while it's in use only) */
+        if (bacmp(bdaddr, fake_wiimotes[i].active ? &fake_wiimotes[i].bdaddr
+                                                  : &FAKE_WIIMOTE_BDADDR(i)) == 0) {
             if (index)
                 *index = i;
             return true;
@@ -222,6 +249,8 @@ static bool fake_wiimote_mgr_handle_hci_cmd_reject_con(const bdaddr_t *bdaddr, u
     dbglog(DL_FAKE_REJECT, wiimote - fake_wiimotes, reason, 0);
     inject_hci_event_command_status(HCI_CMD_REJECT_CON);
     inject_hci_event_con_compl(bdaddr, 0, reason);
+    if (reason == REFUSED_UNKNOWN)
+        fake_wiimote_mgr_not_wanted(wiimote);
     /* (Still in BASEBAND_STATE_INACTIVE: no Disconnection Complete) */
     fake_wiimote_disconnect(wiimote);
     return true;
@@ -245,7 +274,11 @@ static bool fake_wiimote_mgr_handle_hci_cmd_disconnect(u16 hci_con_handle, u8 re
     LOG_DEBUG("Host requested disconnection of fake Wiimote\n");
     /* A real Wiimote turns off when the host disconnects it: so does a
      * Bluetooth controller (before a game is launched, say) */
-    if (wiimote->input_device)
+    if (wiimote->acl_state == ACL_STATE_LINKING && !wiimote->host_initiated)
+        /* (Before its channels were open: turned away. The controller stays on, and
+         * tries the other address) */
+        fake_wiimote_mgr_not_wanted(wiimote);
+    else if (wiimote->input_device)
         input_device_host_disconnected(wiimote->input_device);
     fake_wiimote_disconnect(wiimote);
 
@@ -416,6 +449,7 @@ bool fake_wiimote_mgr_handle_hci_cmd_from_host(const hci_cmd_hdr_t *hdr)
     }
     case HCI_CMD_RESET:
         fake_wiimote_mgr_inquiry(false);
+        use_own_address = false; /* (another stack, perhaps) */
         for (int i = 0; i < MAX_FAKE_WIIMOTES; i++) {
             if (fake_wiimotes[i].active) {
                 /* Unassign the currently assigned input device (if any) */
@@ -427,6 +461,7 @@ bool fake_wiimote_mgr_handle_hci_cmd_from_host(const hci_cmd_hdr_t *hdr)
         break;
     case HCI_CMD_READ_STORED_LINK_KEY: {
         hci_read_stored_link_key_cp *cp = payload;
+        int own_i;
         if (cp->read_all) {
             static bdaddr_t bdaddrs[MAX_FAKE_WIIMOTES];
             static u8 keys[MAX_FAKE_WIIMOTES][HCI_KEY_SIZE];
@@ -439,7 +474,9 @@ bool fake_wiimote_mgr_handle_hci_cmd_from_host(const hci_cmd_hdr_t *hdr)
 
             inject_hci_event_return_link_keys(MAX_FAKE_WIIMOTES, bdaddrs, keys);
         } else {
-            if (does_bdaddr_belong_to_fake_wiimote(&cp->bdaddr, NULL)) {
+            /* (For a controller's own address, the real one's key: the controller's to say) */
+            if (does_bdaddr_belong_to_fake_wiimote(&cp->bdaddr, &own_i) &&
+                bacmp(&cp->bdaddr, &FAKE_WIIMOTE_BDADDR(own_i)) == 0) {
                 /* TODO: Return made-up link key for that particular bdaddr */
                 assert(0);
                 handled = true;

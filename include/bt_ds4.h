@@ -46,6 +46,9 @@
  * False if it wasn't added (the list is full, or has it) */
 bool bt_ds4_add_pro(const u8 *bdaddr);
 void bt_ds4_add_stack_device(const u8 *bdaddr);
+/* The address (as above) of a connected Wii U Pro Controller that was added so;
+ * false for any other device */
+bool bt_ds4_pro_address(const egc_input_device_t *device, u8 *bdaddr);
 /* How many paired Wii U Pro Controllers were added */
 int bt_ds4_num_pro(void);
 /* Whether Wii U Pro Controllers are taken at all (they are unless turned off) */

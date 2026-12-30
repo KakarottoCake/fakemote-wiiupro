@@ -460,7 +460,7 @@ void input_device_handle_removed(egc_input_device_t *device, void *userdata)
  * Wiimote's own number's (player 1 for fake Wiimote 0) */
 static int player_leds(const fake_wiimote_t *wiimote)
 {
-    unsigned index = wiimote->bdaddr.b[5] - 0xD0u;
+    unsigned index = wiimote->index;
 
     if (wiimote->status.leds)
         return wiimote->status.leds;
@@ -532,6 +532,11 @@ void input_devices_tick(void)
                 input_device->sync_ticks--;
         }
     }
+}
+
+bool input_device_own_address(const input_device_t *input_device, bdaddr_t *bdaddr)
+{
+    return input_device->device && bt_ds4_pro_address(input_device->device, bdaddr->b);
 }
 
 input_device_t *input_device_get_discoverable(void)

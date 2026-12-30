@@ -218,12 +218,27 @@ def describe(code, a, b, c):
             return "Pro Controller asked for a PIN: refused"
         if what == 7:
             return f"Pro Controller {a}: didn't open its HID channels, opened by fakemote"
+        if what == 9:
+            why = [t for bit, t in ((1, "the console lists it as another device"), (2, "it connected to the game before"),
+                                    (4, "it failed a trial"), (8, "no room"), (16, "not a peripheral")) if a & bit]
+            return f"request (class 0x{c:04X}) left to the game: {', '.join(why) or 'trials are off'}"
+        if what == 10:
+            return f"the game dropped {c >> 8:02x} {c & 0xFF:02x}.. at once: on trial next time ({a})"
     if code == 60:
         v = b << 16 | c
-        if a < 2:
-            where = (0x138B2964, 0x138B2564)[a]
-            return f"GamePad probe  at 0x{where:08X}: 0x{v:08X}" + ("  <- the pointer to its state" if v == 0x138BB004 else "")
-        return f"GamePad probe  state bytes {4 * (a - 2):2}..{4 * (a - 2) + 3}: {v:08x}"
+        if a == 0:
+            return "plugin         the hook is " + ("HERE" if v == 0x524C484B else f"NOT here (0x{v:08X})")
+        if a == 1:
+            return f"plugin         IOS images given the hook: {v}"
+        if a < 4:
+            return f"plugin         kernel's own routine: 0x{v:08X}"
+        if a >= 12:
+            return "plugin         " + ("read routine", "map routine", "mirror routine", "times OH1 was started", "times ProMote was started with it", "last result (0: good)", "IOS starts with ProMote (bit 1: the first)", "last failure (IOS start << 16 | step)")[a - 12] + f": 0x{v:08X}"
+        return f"plugin         version record {a - 4}: 0x{v:08X} (IOS{v >> 16} v{v & 0xFFFF})"
+    if code == 62:
+        return f"channel answer fake Wiimote {a}: " + {1: 'wait', 2: 'PSM refused', 3: 'REFUSED (security)', 4: 'refused (no room)'}.get(b, f'result {b}') + f", status {c}"
+    if code == 61:
+        return f"own address    fake Wiimote {a} takes its controller's own ({b >> 8:02x}:{b & 0xFF:02x})"
     if code == 58:
         return f"fakemote v{a} started" + (" (Friivolution's build: hooks patched into the IOS)" if b == 1 else "")
     if code == 57:

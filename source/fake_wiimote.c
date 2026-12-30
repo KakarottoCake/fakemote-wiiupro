@@ -9,6 +9,7 @@
 
 #include "button_map.h"
 #include "fake_wiimote.h"
+#include "fake_wiimote_mgr.h"
 #include "hci.h"
 #include "hci_state.h"
 #include "injmessage.h"
@@ -192,7 +193,7 @@ static void eeprom_init(union wiimote_usable_eeprom_data_t *eeprom)
 void fake_wiimote_init(fake_wiimote_t *wiimote, const bdaddr_t *bdaddr)
 {
     wiimote->active = false;
-    /* We can set it now, since it's permanent */
+    wiimote->index = bdaddr->b[5] - 0xD0;
     bacpy(&wiimote->bdaddr, bdaddr);
 }
 
@@ -304,7 +305,7 @@ void fake_wiimote_handle_hci_cmd_accept_con(fake_wiimote_t *wiimote, u8 role)
     wiimote->hci_con_handle = hci_con_handle_virt_alloc();
     wiimote->setup_ticks = 0;
     LOG_DEBUG("Fake Wiimote got HCI con_handle: 0x%x\n", wiimote->hci_con_handle);
-    dbglog(DL_FAKE_ACCEPT, wiimote->bdaddr.b[5] - 0xD0, wiimote->hci_con_handle, 0);
+    dbglog(DL_FAKE_ACCEPT, wiimote->index, wiimote->hci_con_handle, 0);
 
     /* We can start the ACL (L2CAP) linking now */
     wiimote->acl_state = ACL_STATE_LINKING;
@@ -338,7 +339,7 @@ void fake_wiimote_handle_hci_cmd_create_con(fake_wiimote_t *wiimote)
     wiimote->host_initiated = true;
     wiimote->acl_state = ACL_STATE_LINKING;
     wiimote->setup_ticks = 0;
-    dbglog(DL_FAKE_HOST_CON, wiimote->bdaddr.b[5] - 0xD0, wiimote->hci_con_handle, 0);
+    dbglog(DL_FAKE_HOST_CON, wiimote->index, wiimote->hci_con_handle, 0);
     inject_hci_event_con_compl(&wiimote->bdaddr, wiimote->hci_con_handle, 0);
 }
 
@@ -347,7 +348,7 @@ int fake_wiimote_disconnect(fake_wiimote_t *wiimote)
     int ret = 0;
 
     wiimote->active = false;
-    dbglog(DL_FAKE_DISC, wiimote->bdaddr.b[5] - 0xD0, wiimote->baseband_state, 0);
+    dbglog(DL_FAKE_DISC, wiimote->index, wiimote->baseband_state, 0);
 
     /* Unassign the currently assigned input device (if any) */
     if (wiimote->input_device)
@@ -506,7 +507,7 @@ static void speaker_update(fake_wiimote_t *wiimote)
 
 static void speaker_log(const fake_wiimote_t *wiimote)
 {
-    dbglog(DL_FAKE_SPEAKER, wiimote->bdaddr.b[5] - 0xD0,
+    dbglog(DL_FAKE_SPEAKER, wiimote->index,
            wiimote->status.speaker | (wiimote->speaker_muted << 1),
            wiimote->speaker_regs[SPEAKER_REG_FORMAT] << 8 | wiimote->speaker_regs[SPEAKER_REG_VOLUME]);
 }
@@ -816,7 +817,7 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
             if (ret == IOS_OK) {
                 wiimote->baseband_state = BASEBAND_STATE_INACTIVE;
                 wiimote->setup_ticks = 0;
-                dbglog(DL_FAKE_CONREQ, wiimote->bdaddr.b[5] - 0xD0, 0, 0);
+                dbglog(DL_FAKE_CONREQ, wiimote->index, 0, 0);
             }
         }
     } else if (wiimote->baseband_state == BASEBAND_STATE_INACTIVE) {
@@ -825,14 +826,14 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
          * stuck with this fake Wiimote. Time out as a real controller would
          * ("Connection Accept Timeout Exceeded"), and the manager tries again. */
         if (++wiimote->setup_ticks > CONREQ_TIMEOUT) {
-            dbglog(DL_FAKE_TIMEOUT, wiimote->bdaddr.b[5] - 0xD0, 0, 0);
+            dbglog(DL_FAKE_TIMEOUT, wiimote->index, 0, 0);
             inject_hci_event_con_compl(&wiimote->bdaddr, 0, 0x10);
             fake_wiimote_disconnect(wiimote);
         }
     } else if (wiimote->baseband_state == BASEBAND_STATE_DISCOVERABLE) {
         /* Not found, or not connected to: no longer discoverable */
         if (++wiimote->setup_ticks > DISCOVERABLE_TIMEOUT) {
-            dbglog(DL_FAKE_TIMEOUT, wiimote->bdaddr.b[5] - 0xD0, 1, 0);
+            dbglog(DL_FAKE_TIMEOUT, wiimote->index, 1, 0);
             fake_wiimote_disconnect(wiimote);
         }
     } else if (wiimote->baseband_state == BASEBAND_STATE_COMPLETE) {
@@ -850,7 +851,8 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
              * with this fake Wiimote (a Bluetooth DS4 lit, doing nothing).
              * Disconnect, and the manager tries again. */
             if (++wiimote->setup_ticks > LINK_TIMEOUT) {
-                dbglog(DL_FAKE_LINK_TO, wiimote->bdaddr.b[5] - 0xD0, 0, 0);
+                dbglog(DL_FAKE_LINK_TO, wiimote->index, 0, 0);
+                fake_wiimote_mgr_not_wanted(wiimote);
                 fake_wiimote_disconnect(wiimote);
                 return;
             }
@@ -882,7 +884,7 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
             } else if (hid_cntl_chn_complete &&
                        l2cap_channel_is_complete(&wiimote->psm_hid_intr_chn)) {
                 wiimote->acl_state = ACL_STATE_INACTIVE;
-                dbglog(DL_FAKE_UP, wiimote->bdaddr.b[5] - 0xD0, 0, 0);
+                dbglog(DL_FAKE_UP, wiimote->index, 0, 0);
                 /* Call resume() input device callback */
                 input_device_resume(wiimote->input_device);
                 return;
@@ -993,7 +995,7 @@ static void handle_l2cap_signal_channel(fake_wiimote_t *wiimote, u8 code, u8 ide
             l2cap_channel_info_setup(info, psm, generate_l2cap_channel_id());
             info->remote_cid = scid;
         }
-        dbglog(DL_FAKE_L2CAP_IN, wiimote->bdaddr.b[5] - 0xD0, psm, result);
+        dbglog(DL_FAKE_L2CAP_IN, wiimote->index, psm, result);
         /* Our Configuration Request follows, from the tick */
         inject_l2cap_connect_rsp(wiimote->hci_con_handle, ident, info ? info->local_cid : 0, scid,
                                  result);
@@ -1008,9 +1010,17 @@ static void handle_l2cap_signal_channel(fake_wiimote_t *wiimote, u8 code, u8 ide
         LOG_DEBUG("  L2CAP_CONNECT_RSP: dcid: 0x%x, scid: 0x%x, result: 0x%x, status: 0x%x\n", dcid,
                   scid, result, status);
 
+        if (result != L2CAP_SUCCESS || status)
+            dbglog(DL_FAKE_CHN, wiimote->index, result, status);
+        /* The stack checks the device first (authentication, say, which it asks for
+         * next): its answer proper comes after that */
+        if (result == 1 /* pending */)
+            break;
+
         /* libogc/master/lwbt/l2cap.c#L318 sets it to the "dcid" and not to
          * the "result" field (and scid to 0)... */
         if ((result != L2CAP_SUCCESS) || ((dcid == L2CAP_PSM_NOT_SUPPORTED) && (scid == 0))) {
+            fake_wiimote_mgr_not_wanted(wiimote);
             fake_wiimote_disconnect(wiimote);
             break;
         }
@@ -1107,7 +1117,7 @@ static void handle_hid_intr_data_output(fake_wiimote_t *wiimote, const u8 *data,
     case OUTPUT_REPORT_ID_LED: {
         struct wiimote_output_report_led_t *led = (void *)&data[1];
         wiimote->status.leds = led->leds;
-        dbglog(DL_FAKE_LEDS, wiimote->bdaddr.b[5] - 0xD0, led->leds, 0);
+        dbglog(DL_FAKE_LEDS, wiimote->index, led->leds, 0);
         /* Call set_leds() input device callback */
         input_device_set_leds(wiimote->input_device, led->leds);
         if (led->ack)
@@ -1302,7 +1312,7 @@ static void handle_sdp(fake_wiimote_t *wiimote, const l2cap_channel_info_t *info
         return;
     }
 
-    dbglog(DL_FAKE_SDP, wiimote->bdaddr.b[5] - 0xD0, req[0], cont);
+    dbglog(DL_FAKE_SDP, wiimote->index, req[0], cont);
     /* The response's PDU ID follows the request's; same transaction ID */
     rsp[0] = req[0] + 1;
     rsp[1] = req[1];

@@ -34,12 +34,6 @@ if(FAKEMOTE_WIIU_ONLY)
     add_compile_definitions(FAKEMOTE_WIIU_ONLY=1)
 endif()
 
-# Logs whether the Wii U GamePad's state can be read from here (see main.c)
-option(FAKEMOTE_DRC_PROBE "Log the GamePad's state, if it's there" OFF)
-if(FAKEMOTE_DRC_PROBE)
-    add_compile_definitions(FAKEMOTE_DRC_PROBE=1)
-endif()
-
 # No log written to the console's storage unless asked for (- and +)
 option(FAKEMOTE_QUIET_LOG "Save the diagnostic log on request only" OFF)
 if(FAKEMOTE_QUIET_LOG)

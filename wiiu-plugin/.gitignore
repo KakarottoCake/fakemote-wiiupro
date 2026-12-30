@@ -1,0 +1,6 @@
+/build/
+*.wps
+/hook/*.bin
+/hook/*.elf
+/hook/*.o
+/hook/hook_bin.h

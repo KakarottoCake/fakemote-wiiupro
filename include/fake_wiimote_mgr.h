@@ -10,6 +10,9 @@
     })
 
 /** Used by the main event loop **/
+struct fake_wiimote_t;
+/* The stack turned a fake Wiimote away */
+void fake_wiimote_mgr_not_wanted(const struct fake_wiimote_t *wiimote);
 void fake_wiimote_mgr_init(void);
 void fake_wiimote_mgr_tick_devices(void);
 

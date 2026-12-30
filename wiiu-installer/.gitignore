@@ -1,5 +1,0 @@
-build/
-src/embedded.cpp
-*.elf
-*.rpx
-*.wuhb

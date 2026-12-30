@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 
+#include "bluetooth.h"
 #include "types.h"
 
 typedef struct fake_wiimote_t fake_wiimote_t;
@@ -42,6 +43,9 @@ void input_device_handle_updated(egc_input_device_t *device, void *userdata);
 input_device_t *input_device_get_unassigned(void);
 /* One without a fake Wiimote that asked to be found (PS, or 1 + 2), or NULL */
 input_device_t *input_device_get_discoverable(void);
+/* A Wii U Pro Controller on the console's list of paired controllers: its own
+ * address. False for any other */
+bool input_device_own_address(const input_device_t *input_device, bdaddr_t *bdaddr);
 
 void input_device_assign_wiimote(input_device_t *input_device, fake_wiimote_t *wiimote);
 void input_device_release_wiimote(input_device_t *input_device);

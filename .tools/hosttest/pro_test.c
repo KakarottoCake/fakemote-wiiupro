@@ -251,6 +251,12 @@ int main(void)
     r = last_report(0x61, 0x12);
     CHECK(r && r[0] == 0x00 && r[1] == 0x3D, "reporting mode 0x3D asked");
     CHECK(count_reports(0x61, 0x17) == 0, "no ID read for a paired one");
+    {
+        u8 a_[6] = { 0 };
+        egc_input_device_t not_ours = { 0 };
+        CHECK(bt_ds4_pro_address(dev, a_) && !memcmp(a_, pro, 6), "its own address told");
+        CHECK(!bt_ds4_pro_address(&not_ours, a_), "not for another device");
+    }
     acl_done(0x0B);
 
     {
@@ -383,6 +389,29 @@ int main(void)
         static const u8 fresh[6] = { 5, 5, 5, 5, 5, 5 };
         CHECK(con_complete(fresh, 0x20) == 13, "the stack's own connection passes");
         CHECK(con_req(fresh, 0x05) == 12, "and its later requests");
+        ticks(1000);
+        u8 p[4] = { 0, 0x20, 0, 0x16 };
+        CHECK(event(0x05, p, 4) == 6 && con_req(fresh, 0x05) == 12, "dropped by the stack much later: still its own");
+
+        /* ... unless it drops it at once */
+        con_complete(fresh, 0x21);
+        ticks(24);
+        p[1] = 0x21;
+        CHECK(event(0x05, p, 4) == 6, "the stack turns it away: it's told");
+        CHECK(con_req(fresh, 0x05) == 0, "the next request is taken on trial");
+        answer(0);
+        con_complete(fresh, 0x22);
+        answer(0);
+        ctrl = open_channel(0x22, 0x11, 0x92);
+        intr = open_channel(0x22, 0x13, 0x93);
+        read_reply(0x22, intr, 0, pro_id);
+        CHECK(dev, "a Wii U Pro Controller: connected");
+        discon_complete(0x22);
+
+        con_complete(wiimote, 0x23);
+        p[1] = 0x23;
+        event(0x05, p, 4);
+        CHECK(con_req(wiimote, 0x05) == 12, "a paired Wii Remote dropped at once: never taken");
     }
 
     printf("A Pro Controller that leaves its channels to us\n");

@@ -1,5 +1,5 @@
 # ProMote: fakemote for the Wii U Pro Controller
-_A cIOS module for the Wii U's Wii mode (vWii): a Wii U Pro Controller plays Wii games
+_For the Wii U's Wii mode (vWii): a Wii U Pro Controller plays Wii games
 as a Classic Controller, a Wii Remote + Nunchuk, or a sideways Wii Remote._
 
 A fork of [fakemote](https://github.com/xerpi/fakemote) by xerpi, by way of
@@ -46,9 +46,13 @@ the D-pad to change layout; the LEDs show which, with a short buzz.
   and kept if it says it's a Wii U Pro Controller.
 
 ## Installation
-Download a release and follow its README. In short: run the installer from the Wii U
-Menu under Aroma (`wiiu-installer/`, no Wii Remote needed) or the d2x cIOS installer from
-the Homebrew Channel, then set the game's IOS to slot 253 in USB Loader GX.
+Download a release and follow its README. In short: copy `promote.wps` to
+`wiiu/environments/aroma/plugins` on the SD card and restart the console. It's an Aroma
+plugin (`wiiu-plugin/`) that brings ProMote into all of Wii mode; nothing is installed there.
+
+**Not on Aroma? Use [v0.3](https://github.com/yossariano/fakemote-wiiupro/releases).** Up to
+then ProMote was a cIOS for one slot, with an installer for it. The plugin stays out of such a
+slot.
 
 ## Compilation
 
