@@ -9,6 +9,8 @@
  *  - the kernel's way to start itself again (Metroid Prime Trilogy does, for each of its
  *    games): "again" in vc.S puts ProMote's part back
  * Known: svn r570 and r590, whose OH1s differ; found by what they do, not by address.
+ * An inject made for Nintendont is left alone, unless set otherwise: it knows the Pro
+ * Controller itself (hook.c), but not with ProMote in between.
  * All is checked first: an image that isn't as expected starts as it is.
  *
  * Code independent of its address; MMU and caches are off. */
@@ -33,6 +35,7 @@ struct payload {
     u32 body[];
 };
 extern const u32 again[], again_end[];
+extern const volatile u32 not_nintendont;
 struct ph { u32 type, off, va, pa, fsz, msz, flags, align; };
 
 /* The one call of system call `number` in OH1: "bx pc; nop; b <it>". 0: not just one */
@@ -51,6 +54,16 @@ static u32 *wrapper(u32 *text, u32 words, u32 number)
         found = &text[i + 1];
     }
     return found;
+}
+
+/* An inject's IOS that Nintendont can start itself in, as nfs2iso2nfs makes it (-homebrew):
+ * the same change to ES as Nintendont makes on a Wii (hook.c, is_nintendont()) */
+static int for_nintendont(const u32 *at, u32 size)
+{
+    for (; size >= 12; size -= 4, at++)
+        if (at[0] == 0x49014788 && at[1] == 0x46C0E001 && at[2] == 0x12FFFE00)
+            return 1;
+    return 0;
 }
 
 /* Address `at` in the kernel, which is where the file has it */
@@ -96,6 +109,8 @@ void add_promote(u32 *image, const struct payload *p)
     if (image[0] != 0x10 || image[1] > 0x1000 || (image[1] & 3) || image[2] > LIMIT)
         return;
     elf = (u32 *)((u8 *)image + image[0] + image[1]);
+    if (not_nintendont && for_nintendont(elf, image[2] & ~3u))
+        return;
     n = elf[11] >> 16;
     if (elf[0] != 0x7F454C46 || elf[7] != 0x34 || n < 4 || n > 100)
         return;

@@ -25,7 +25,7 @@
 
 WUPS_PLUGIN_NAME("ProMote");
 WUPS_PLUGIN_DESCRIPTION("Wii U Pro Controller in Wii mode");
-WUPS_PLUGIN_VERSION("v0.4");
+WUPS_PLUGIN_VERSION("v0.4.1");
 WUPS_PLUGIN_AUTHOR("yossariano, on fakemote by xerpi");
 WUPS_PLUGIN_LICENSE("GPLv2");
 WUPS_USE_WUT_DEVOPTAB();

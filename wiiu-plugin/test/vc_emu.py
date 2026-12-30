@@ -1,6 +1,6 @@
 """A Wii VC title's start run in an ARM emulator, with the console's own files: the Wii VC's
 boot program -> the title's IOS' loader -> its kernel's start, up to its memory pool; then its own way of starting again, and that start.
-MODULE=<FAKEMOTE-friiv.app> vc_emu.py <patch_test's output (2)> <the title's fw.img, decrypted> [no: expected to be left alone] [damage at]"""
+MODULE=<FAKEMOTE-friiv.app> vc_emu.py <patch_test's output (2 or 3)> <the title's fw.img, decrypted> [no: expected to be left alone] [damage at]"""
 import os,struct,sys
 from unicorn import *; from unicorn.arm_const import *
 c=bytearray(open(sys.argv[1],'rb').read()); fw=open(sys.argv[2],'rb').read(); LEFT=len(sys.argv)>3 and sys.argv[3]=='no'; DAMAGE=int(sys.argv[4],16) if len(sys.argv)>4 else 0

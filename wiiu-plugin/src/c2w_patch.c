@@ -77,6 +77,8 @@ static int crypt_body(int mode, uint8_t *body, size_t n, const uint8_t key[16])
 /* Word i of what is put into memory: the hook, or the Wii VC's; ProMote behind it */
 static uint32_t hook_word(int which, size_t i, const uint32_t own[8], int not_nintendont)
 {
+    if (which == C2W_WII_VC && i == VC_NINTENDONT_AT / 4)
+        return not_nintendont != 0;
     if (which == C2W_WII_VC)
         return i < sizeof(vc_bin) / 4 ? vc_bin[i] : hook_bin[PAYLOAD_AT / 4 + i - sizeof(vc_bin) / 4];
     if (i >= OWN_AT / 4 && i < OWN_AT / 4 + 8)

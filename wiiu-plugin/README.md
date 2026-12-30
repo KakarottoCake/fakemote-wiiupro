@@ -16,7 +16,8 @@ start of the console.
   starts ProMote with the console's Bluetooth module (OH1). It stays out of the slots
   found above, and out of Nintendont unless set otherwise. A Wii VC game brings its whole
   IOS in one image (`fw.img`): `vc.c` adds ProMote to that in memory, and `vc.S` puts it back
-  when a game makes that IOS start again. An image it doesn't know is left as it is.
+  when a game makes that IOS start again. An image made for Nintendont (GameCube injects,
+  forwarders) is left as it is, unless set otherwise, and so is one it doesn't know.
 
 ## Building
 

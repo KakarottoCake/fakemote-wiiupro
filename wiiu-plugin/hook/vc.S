@@ -3,7 +3,7 @@
     .syntax unified
     .arm
     .section .head, "ax", %progbits
-    .global vc_entry, vc_start, again, again_end
+    .global vc_entry, vc_start, not_nintendont, again, again_end
 vc_start:
 vc_entry:
     push {r0, r1, r3, ip, lr}
@@ -15,6 +15,8 @@ vc_entry:
     mov r2, #0x01000000
     pop {r0, r1, r3, ip, pc}
     .ltorg
+not_nintendont: /* 1: ProMote stays out of Nintendont (c2w_patch.c puts the setting here) */
+    .word 1
 
 /* A game that asks for another IOS gets this one again: the kernel puts back the first
  * contents of all that is written to, from a copy it brings (0x13AE0000), and starts
