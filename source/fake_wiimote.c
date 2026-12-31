@@ -10,6 +10,7 @@
 #include "button_map.h"
 #include "fake_wiimote.h"
 #include "fake_wiimote_mgr.h"
+#include "gamepad.h"
 #include "hci.h"
 #include "hci_state.h"
 #include "injmessage.h"
@@ -270,6 +271,7 @@ void fake_wiimote_init_state(fake_wiimote_t *wiimote, input_device_t *input_devi
     wiimote->status.speaker = 0;
     wiimote->buttons = 0;
     wiimote->input_dirty = false;
+    wiimote->report_owed = false;
     wiimote->acc_x = ACCEL_ZERO_G;
     wiimote->acc_y = ACCEL_ZERO_G;
     wiimote->acc_z = ACCEL_ONE_G;
@@ -913,6 +915,16 @@ void fake_wiimote_tick(fake_wiimote_t *wiimote)
                 return;
             }
 
+            /* Nintendont's driver for GameCube games asks for the buttons once, and goes on when
+             * they come. Up to July 2026 it took no notice of an extension before that, and
+             * waited for good: reports are off after one */
+            if (wiimote->report_owed) {
+                wiimote->report_owed = false;
+                wiimote->input_dirty = true;
+                fake_wiimote_send_data_report(wiimote);
+                return;
+            }
+
             if (fake_wiimote_process_extension_change(wiimote)) {
                 /* Extension port event occurred. Don't send any other reports. */
                 return;
@@ -1161,6 +1173,7 @@ static void handle_hid_intr_data_output(fake_wiimote_t *wiimote, const u8 *data,
                   mode->continuous, mode->rumble, mode->ack);
         wiimote->reporting_mode = mode->mode;
         wiimote->reporting_continuous = mode->continuous;
+        wiimote->report_owed = gamepad_alone();
         if (mode->ack)
             wiimote_send_ack(wiimote, OUTPUT_REPORT_ID_REPORT_MODE, ERROR_CODE_SUCCESS);
         break;

@@ -111,6 +111,7 @@ static int save_requests;
 void bt_ds4_request_save(void) { save_requests++; }
 u64 current_title_id(void) { return title_now; }
 void bt_ds4_reset(void) {}
+void bt_ds4_stand_aside(void) {}
 static int stack_flushes;
 void bt_ds4_platform_flush_stack_queues(void) { stack_flushes++; }
 

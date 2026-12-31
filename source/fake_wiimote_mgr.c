@@ -47,7 +47,31 @@ void fake_wiimote_mgr_not_wanted(const fake_wiimote_t *wiimote)
 
     if (wiimote->input_device && !wiimote->host_initiated &&
         input_device_own_address(wiimote->input_device, &own))
-        use_own_address = bacmp(&wiimote->bdaddr, &own) != 0;
+        use_own_address = fake_wiimote_mgr_is_fake(&wiimote->bdaddr);
+}
+
+bool fake_wiimote_mgr_is_fake(const bdaddr_t *bdaddr)
+{
+    for (int i = 0; i < MAX_FAKE_WIIMOTES; i++)
+        if (bacmp(bdaddr, &FAKE_WIIMOTE_BDADDR(i)) == 0)
+            return true;
+    return false;
+}
+
+static fake_wiimote_t *active_with(const bdaddr_t *bdaddr)
+{
+    for (int i = 0; i < MAX_FAKE_WIIMOTES; i++)
+        if (fake_wiimotes[i].active && bacmp(bdaddr, &fake_wiimotes[i].bdaddr) == 0)
+            return &fake_wiimotes[i];
+    return NULL;
+}
+
+void fake_wiimote_mgr_claim(const bdaddr_t *bdaddr)
+{
+    fake_wiimote_t *wiimote = active_with(bdaddr);
+
+    if (wiimote)
+        fake_wiimote_disconnect(wiimote);
 }
 
 static bool in_sync_mode(void)
@@ -95,6 +119,8 @@ static inline void fake_wiimote_mgr_check_assign_input_devices(void)
 
     bool sync = in_sync_mode();
 
+    if (hci_state_stands_aside())
+        return;
     /* Find if there's a fake Wiimote without an input device assigned */
     for (int i = 0; i < MAX_FAKE_WIIMOTES; i++) {
         if (fake_wiimotes[i].active)
@@ -111,7 +137,8 @@ static inline void fake_wiimote_mgr_check_assign_input_devices(void)
         if (input_device) {
             bdaddr_t own;
             bacpy(&fake_wiimotes[i].bdaddr, &FAKE_WIIMOTE_BDADDR(i));
-            if (!sync && use_own_address && input_device_own_address(input_device, &own)) {
+            if (!sync && use_own_address && input_device_own_address(input_device, &own) &&
+                !active_with(&own)) { /* (the GamePad may have borrowed it) */
                 bacpy(&fake_wiimotes[i].bdaddr, &own);
                 dbglog(DL_FAKE_OWN, i, own.b[1] << 8 | own.b[0], 0);
             }
@@ -463,6 +490,8 @@ bool fake_wiimote_mgr_handle_hci_cmd_from_host(const hci_cmd_hdr_t *hdr)
     case HCI_CMD_READ_STORED_LINK_KEY: {
         hci_read_stored_link_key_cp *cp = payload;
         int own_i;
+        if (hci_state_stands_aside())
+            break;
         if (cp->read_all) {
             static bdaddr_t bdaddrs[MAX_FAKE_WIIMOTES];
             static u8 keys[MAX_FAKE_WIIMOTES][HCI_KEY_SIZE];

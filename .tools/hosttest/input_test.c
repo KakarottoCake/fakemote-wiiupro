@@ -27,6 +27,14 @@ static int fails = 0;
 
 /* ---- stubs ---- */
 #define LAYOUT_BUZZ_TICKS 40
+/* (source/game_modes.c has a test of its own) */
+static bool alone;
+bool gamepad_alone(void) { return alone; }
+static int mode_told = -1;
+static int mode_saved = -1;
+int game_mode(u64 title) { return title && mode_saved >= 0 ? mode_saved : slots.start; }
+void game_mode_chosen(int slot) { mode_told = slot; }
+void game_modes_tick(void) {}
 static int log_saves, last_leds = -1, n_leds;
 static u16 acc_x, acc_y, acc_z;
 static struct ir_dot_t last_dots[IR_MAX_DOTS];
@@ -794,7 +802,7 @@ int main(void)
 #define B(x) BIT(EGC_GAMEPAD_BUTTON_##x)
 #define CLICK B(RIGHT_STICK)
 #define CL ((const struct wiimote_extension_data_format_classic_t *)(const void *)last_ext)
-#define CHOOSE(b) do { PRESS(CLICK); ticks(40); PRESS(CLICK | (b)); PRESS((b)); PRESS(0); ticks(400); PRESS(0); } while (0)
+#define CHOOSE(b) do { PRESS(CLICK); PRESS(CLICK | (b)); PRESS((b)); PRESS(0); ticks(400); PRESS(0); } while (0)
         {
             static const struct { u32 b; u16 remote; int c, z; const char *what; } prime[] = {
                 { B(LEFT_PADDLE1), 0, 0, 1, "ZL: Z, lock on" },
@@ -819,19 +827,11 @@ int main(void)
             ticks(400);
             PRESS(0);
             y0 = last_dots[0].y;
-            PRESS(CLICK);
-            ticks(5);
-            PRESS(CLICK | B(NORTH));
-            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_TWO, "a click too short: X stays the game's");
-            PRESS(0);
-            PRESS(0);
-            PRESS(CLICK);
-            PRESS(0); /* (the pointer back: that tap hid it) */
             PRESS(B(NORTH));
             PRESS(CLICK | B(NORTH));
             ticks(40);
             PRESS(CLICK | B(NORTH));
-            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_TWO, "nor with an X held from before");
+            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_TWO, "an X held from before the click: stays the game's");
             PRESS(CLICK);
             PRESS(0);
             PRESS(CLICK);
@@ -841,7 +841,6 @@ int main(void)
             ticks(400);
 
             PRESS(CLICK);
-            ticks(40);
             PRESS(CLICK | B(NORTH));
             CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && last_leds == 0xB, "+ X: Prime's, a Nunchuk (LEDs %x)", last_leds);
             CHECK(!fakes[0].buttons, "the X that chose it isn't pressed in the game");
@@ -1014,7 +1013,9 @@ int main(void)
             /* nonsense stored: nothing pressed, no crash */
             slots.slot[SLOT_X].buttons[ATTACHED_NUNCHUK][KEY_A] = 200;
             slots.slot[SLOT_X].height = -120;
+            mode_told = -1;
             CHOOSE(B(NORTH));
+            CHECK(mode_told == SLOT_X, "the switch is told, for the game (%d)", mode_told);
             PRESS(B(EAST));
             CHECK(!fakes[0].buttons && n->bt.c && n->bt.z, "a number that means nothing does nothing");
             slots.slot[SLOT_X].buttons[ATTACHED_NUNCHUK][KEY_A] = DO_C;
@@ -1034,6 +1035,15 @@ int main(void)
             p = assign(0);
             PRESS(0);
             CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && last_dots[0].x == 1023, "the default as it comes: the Classic Controller");
+            input_device_handle_removed(&pad, NULL);
+            mode_saved = SLOT_X;
+            title_now = 0x0001000052334D51ULL;
+            input_device_add(&pad);
+            p = assign(0);
+            PRESS(B(RIGHT_PADDLE1));
+            CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && fakes[0].buttons == WIIMOTE_BUTTON_A, "a game with one of its own: starts with it");
+            PRESS(0);
+            mode_saved = -1;
             /* started with each, as set; and nonsense there */
             {
                 int bad = 0;
@@ -1056,6 +1066,31 @@ int main(void)
                         bad |= 1 << i;
                 }
                 CHECK(!bad, "started with each of the layouts (wrong: %x)", bad);
+                input_device_handle_removed(&pad, NULL);
+                slots.start = SLOT_RIGHT;
+                input_device_add(&pad);
+                p = assign(0);
+                PRESS(0);
+                /* In Nintendont: a Classic Controller whatever's set, and not remembered */
+                alone = true;
+                mode_saved = SLOT_X;
+                for (int i = 0; i <= SLOT_COUNT; i++) {
+                    input_device_handle_removed(&pad, NULL);
+                    slots.start = i;
+                    title_now += 1;
+                    input_device_add(&pad);
+                    p = assign(0);
+                    PRESS(0);
+                    if (fakes[0].new_extension != WIIMOTE_EXT_CLASSIC)
+                        bad |= 1 << i;
+                }
+                CHECK(!bad, "in Nintendont: a Classic Controller, whatever's set (wrong: %x)", bad);
+                mode_told = -1;
+                LAYOUT(CLICK | B(DPAD_UP));
+                PRESS(0);
+                CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && mode_told == -1, "it can be switched, but that's not kept");
+                alone = false;
+                mode_saved = -1;
                 input_device_handle_removed(&pad, NULL);
                 slots.start = SLOT_RIGHT;
                 input_device_add(&pad);
@@ -1128,7 +1163,12 @@ int main(void)
                     ax[EGC_GAMEPAD_AXIS_LEFTY] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767; PRESS(B(RIGHT_SHOULDER));
                     CHECK(acc_x > ACCEL_ZERO_G + 50 && acc_y == ACCEL_ZERO_G, "tilted upright: to the right");
                     does[KEY_R] = DO_TILT_SIDE; PRESS(B(RIGHT_SHOULDER));
-                    CHECK(acc_y != ACCEL_ZERO_G && acc_x == ACCEL_ZERO_G, "tilted sideways: its end");
+                    CHECK(acc_y < ACCEL_ZERO_G - 50 && acc_x == ACCEL_ZERO_G, "tilted sideways: to the right, its rear end down");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = -32767; PRESS(B(RIGHT_SHOULDER));
+                    CHECK(acc_y > ACCEL_ZERO_G + 50 && acc_x == ACCEL_ZERO_G, "to the left, its front");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTY] = 32767; PRESS(B(RIGHT_SHOULDER));
+                    CHECK(acc_x > ACCEL_ZERO_G + 50 && acc_y == ACCEL_ZERO_G, "away: its right side");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTY] = 0;
                     ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; PRESS(0);
                     /* the Classic Controller's sticks swapped */
                     x->attached = ATTACHED_CLASSIC;

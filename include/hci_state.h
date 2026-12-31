@@ -3,6 +3,8 @@
 
 #include <stdbool.h>
 
+/* The stack running knows the Pro Controller itself: nothing of ours in it */
+bool hci_state_stands_aside(void);
 void hci_state_reset(void);
 
 /* Used by fake Wiimote manager */

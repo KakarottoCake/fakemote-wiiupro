@@ -9,6 +9,9 @@
 #include "input_device.h"
 #include "utils.h"
 
+static bool alone;
+bool gamepad_alone(void) { return alone; }
+
 static int fails = 0;
 #define CHECK(c, ...)                                                                              \
     do {                                                                                           \
@@ -422,6 +425,32 @@ int main(void)
     ticks(200);
     r = last_signal(0x02);
     CHECK(r && rd16(r + 4) == 0x11, "HID control opened by us after a second");
+
+    printf("A stack that takes the Pro Controllers itself\n");
+    {
+        static const u8 other[6] = { 7, 7, 7, 7, 7, 7 };
+        bt_ds4_reset();
+        bt_ds4_reserve_acl_buffers(10, 339);
+        bt_ds4_stand_aside();
+        CHECK(!bt_ds4_wanted() && con_req(pro, 0x05) == 12 && con_req(other, 0x05) == 12, "their requests are the stack's");
+        CHECK(con_complete(pro, 0x31) == 13 && event(0x17, pro, 6) == 8, "the connection and the key asked for too");
+        for (int i = 0; i < 40; i++) bt_ds4_stack_acl_sent(0x31);
+        CHECK(bt_ds4_stack_acl_room(), "none of its packets held back");
+        bt_ds4_reset();
+        CHECK(bt_ds4_wanted() && con_req(pro, 0x05) == 0, "after the next reset: ours again");
+
+        printf("In Nintendont\n");
+        alone = true;
+        for (int again = 0; again < 2; again++) {
+            if (again) bt_ds4_reset(); else bt_ds4_init();
+            bt_ds4_reserve_acl_buffers(10, 339);
+            CHECK(!bt_ds4_wanted() && con_req(pro, 0x05) == 12 && con_req(other, 0x05) == 12, again ? "and after a reset" : "from the start: no controller is ours");
+            CHECK(con_complete(pro, 0x32 + again) == 13, "nor its connection");
+            for (int i = 0; i < 40; i++) bt_ds4_stack_acl_sent(0x32 + again);
+            CHECK(bt_ds4_stack_acl_room(), "nothing held back");
+        }
+        alone = false;
+    }
 
     printf("%s\n", fails ? "FAILED" : "all passed");
     return fails != 0;

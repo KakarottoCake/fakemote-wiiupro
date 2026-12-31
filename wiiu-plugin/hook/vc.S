@@ -15,7 +15,7 @@ vc_entry:
     mov r2, #0x01000000
     pop {r0, r1, r3, ip, pc}
     .ltorg
-not_nintendont: /* 1: ProMote stays out of Nintendont (c2w_patch.c puts the setting here) */
+not_nintendont: /* 1: ProMote stays out of Nintendont, 2: the GamePad only (c2w_patch.c puts the setting here) */
     .word 1
 
 /* A game that asks for another IOS gets this one again: the kernel puts back the first

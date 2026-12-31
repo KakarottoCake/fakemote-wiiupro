@@ -1,9 +1,11 @@
 #include "input_device.h"
+#include "game_modes.h"
 #include "bt_ds4.h"
 #include "dbglog.h"
 #include "button_map.h"
 #include "egc.h"
 #include "fake_wiimote.h"
+#include "gamepad.h"
 #include "slots.h"
 #include "types.h"
 #include "utils.h"
@@ -55,9 +57,6 @@
  * or on end with the stick pushed all the way */
 #define TILT_DEAD_ZONE  4096
 #define LAYOUT_BUZZ     40
-/* A, B, X and Y choose one only once the click is held this long: a stick clicked in the
- * heat of a game isn't to change the layout with the next jump */
-#define SLOT_HOLD       30
 /* The pointer's middle moved by hand: held, it goes on after 0.4 s, ten steps
  * a second */
 #define TRIM_DELAY      80
@@ -168,7 +167,6 @@ static struct input_device_t {
     u8 slot;
     u8 slots_used; /* those with their pointer's middle in slot_trim */
     s16 slot_trim[SLOT_COUNT];
-    u8 click_ticks;  /* the right stick's click, held so long */
     u32 slot_seen;   /* A, B, X, Y and the D-pad: those down */
     u32 slot_held;   /* the one that chose it, till it's let go: not for the game */
     /* Its starting layout has been set (see input_device_resume()) */
@@ -190,6 +188,21 @@ static const struct {
 };
 
 /* A layout. The extension is still to be set on the fake Wiimote */
+/* The layout a title starts with. In Nintendont a GameCube controller's: the first one that's
+ * a Classic Controller */
+static int first_slot(u64 title)
+{
+    static const u8 order[] = { SLOT_RIGHT, SLOT_LEFT, SLOT_UP, SLOT_DOWN, SLOT_A, SLOT_B, SLOT_X, SLOT_Y };
+
+    if (!gamepad_alone())
+        return title ? game_mode(title) : slots.start;
+    if (slots.start >= SLOT_COUNT || slots.slot[slots.start].attached != ATTACHED_CLASSIC)
+        for (int i = 0; i < ARRAY_SIZE(order); i++)
+            if (slots.slot[order[i]].attached == ATTACHED_CLASSIC)
+                return order[i];
+    return slots.start;
+}
+
 static void choose_slot(input_device_t *input_device, int i)
 {
     const struct slot *slot;
@@ -543,7 +556,6 @@ bool input_device_add(egc_input_device_t *device)
                 input_devices[i].slot_trim[input_devices[i].slot - 1] = input_devices[i].ir_emu_state.trim_y;
             input_devices[i].slot = 0;
             input_devices[i].ir_emu_state.trim_y = 0;
-            input_devices[i].click_ticks = 0;
             input_devices[i].slot_held = input_devices[i].slot_seen = 0;
 
             if (has_button(device, EGC_GAMEPAD_BUTTON_LEFT_STICK) &&
@@ -643,6 +655,7 @@ static void check_save_combo(input_device_t *input_device)
 
 void input_devices_tick(void)
 {
+    game_modes_tick();
     for (int i = 0; i < ARRAY_SIZE(input_devices); i++) {
         input_device_t *input_device = &input_devices[i];
 
@@ -651,10 +664,6 @@ void input_devices_tick(void)
 
         check_save_combo(input_device);
 
-        if (!(input_device->device->state.gamepad.buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)))
-            input_device->click_ticks = 0;
-        else if (input_device->click_ticks < SLOT_HOLD)
-            input_device->click_ticks++;
         input_device->shake_phase++;
         if (input_device->shake_ticks)
             input_device->shake_ticks--;
@@ -692,7 +701,8 @@ void input_devices_tick(void)
 
 bool input_device_own_address(const input_device_t *input_device, bdaddr_t *bdaddr)
 {
-    return input_device->device && bt_ds4_pro_address(input_device->device, bdaddr->b);
+    return input_device->device && (bt_ds4_pro_address(input_device->device, bdaddr->b) ||
+                                    gamepad_address(input_device->device, bdaddr->b));
 }
 
 input_device_t *input_device_get_discoverable(void)
@@ -739,6 +749,7 @@ void input_device_host_disconnected(input_device_t *input_device)
 {
     if (input_device->device->connection == EGC_CONNECTION_BT)
         bt_ds4_disconnect_device(input_device->device);
+    gamepad_hung_up(input_device->device);
 }
 
 int input_device_resume(input_device_t *input_device)
@@ -756,7 +767,7 @@ int input_device_resume(input_device_t *input_device)
     if (input_device->device->desc->num_accelerometers == 0 &&
         (new_title || !input_device->layout_chosen)) {
         input_device->layout_chosen = true;
-        choose_slot(input_device, slots.start);
+        choose_slot(input_device, first_slot(title));
     }
     fake_wiimote_t *wiimote = input_device->assigned_wiimote;
     int ret;
@@ -865,7 +876,7 @@ bool input_device_report_input(input_device_t *input_device)
     /* A controller without a motion sensor (see SHAKE_MIN_TICKS above) */
     if (plain) {
         if (!input_device->slot) /* (not resumed: never seen) */
-            choose_slot(input_device, slots.start);
+            choose_slot(input_device, first_slot(0));
         const u32 dpad = BIT(EGC_GAMEPAD_BUTTON_DPAD_UP) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN) |
                          BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT) | BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT);
 
@@ -892,8 +903,9 @@ bool input_device_report_input(input_device_t *input_device)
             }
             buttons &= ~input_device->trim_held;
         }
-        /* The right stick's click and the D-pad: the layout, at once (no game uses the
-         * two together; R and the D-pad some do). With A, B, X or Y: see SLOT_HOLD */
+        /* The right stick's click and the D-pad, A, B, X or Y: the layout, at once (no game
+         * uses them together; R and the D-pad some do). A, B, X or Y held from before the
+         * click choose none */
         input_device->slot_held &= buttons;
         {
             const bool click = (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) != 0;
@@ -911,7 +923,7 @@ bool input_device_report_input(input_device_t *input_device)
                         chosen = i;
                 } else {
                     input_device->slot_seen |= button;
-                    if (first && click && input_device->click_ticks >= SLOT_HOLD)
+                    if (first && click)
                         chosen = i;
                 }
             }
@@ -923,6 +935,8 @@ bool input_device_report_input(input_device_t *input_device)
                 const u8 ext = input_device->extension;
 
                 choose_slot(input_device, chosen);
+                if (!gamepad_alone())
+                    game_mode_chosen(chosen);
                 if (!(BIT(slot_keys[chosen].button) & dpad))
                     input_device->slot_held |= BIT(slot_keys[chosen].button);
                 input_device->pointer_combo_used = true;
@@ -976,15 +990,16 @@ bool input_device_report_input(input_device_t *input_device)
             nunchuk_acc[i] = accel_egc_to_wiimote(acc[i]);
         shake_accel(input_device, input_device->shake_ticks != 0, acc);
         if (tilting) {
-            /* Gravity along the Wiimote's axes: the stick to the right rolls
-             * it to the right, up lifts its nose; held sideways, the stick to
-             * the right dips its right-hand end */
+            /* Gravity along the Wiimote's axes (X to its left, Y to its rear end, Z up out
+             * of its face: 1 g on the one that points up). It leans to where the stick is
+             * pushed: right its right side, up its nose is the lower one; held sideways,
+             * right its rear end, up its right side, the far one */
             s32 g = EGC_ACCELEROMETER_RES_PER_G;
             s32 a = tilt_x * g / 32768, b = tilt_y * g / 32768, rest, z = 0;
             if (tilting == TILT_SIDE) {
                 s32 t = a;
                 a = b;
-                b = t;
+                b = -t;
             }
             rest = g * g - a * a - b * b;
             while (rest > 0 && (z + 1) * (z + 1) <= rest)

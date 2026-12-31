@@ -65,6 +65,9 @@ set(FAKEMOTE_SOURCES
     source/input_device.c
     source/button_map.c
     source/slots.c
+    source/game_modes.c
+    source/gamepad.c
+    source/gamepad_bus.c
     source/fake_wiimote.c
     source/fake_wiimote_mgr.c
     source/libc.c

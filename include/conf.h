@@ -53,6 +53,14 @@ struct conf_pads_cmp_setting {
     struct conf_pads_cmp_entry entries[6];
 } ATTRIBUTE_PACKED;
 
+/* What the Wii U hands Wii mode at each start, in /shared2/sys/compat/conf.bin: "WiiU",
+ * settings, and at 0x30 its own BT.DINF, which the Wii Menu puts in place of SYSCONF's.
+ * (Laid out as Priiloader's src/Shared/vWii.h has it) */
+#define CONF_WIIU_SIZE 0x4E8
+#define CONF_WIIU_PADS 0x30
+/* The fake Wiimotes into that list too. Whether it's to be written back */
+bool conf_wiiu_place_fakes(u8 *conf, int size, const bdaddr_t *fakes, int num_fakes);
+
 int conf_get(u8 *conf, const char *name, void *buffer, u32 length);
 int conf_set(u8 *conf, const char *name, const void *buffer, u32 length);
 

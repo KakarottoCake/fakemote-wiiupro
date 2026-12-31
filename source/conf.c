@@ -177,3 +177,13 @@ int conf_pads_place_fakes(struct conf_pads_setting *pads, const bdaddr_t *fakes,
     pads->num_registered = kept;
     return missing;
 }
+
+bool conf_wiiu_place_fakes(u8 *conf, int size, const bdaddr_t *fakes, int num_fakes)
+{
+    int changed;
+
+    if (size != CONF_WIIU_SIZE || memcmp(conf, "WiiU", 4) != 0)
+        return false;
+    conf_pads_place_fakes((struct conf_pads_setting *)(conf + CONF_WIIU_PADS), fakes, num_fakes, &changed);
+    return changed;
+}

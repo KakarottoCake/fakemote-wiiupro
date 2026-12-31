@@ -3,6 +3,7 @@
 
 #include "bt_ds4.h"
 #include "fake_wiimote_mgr.h"
+#include "gamepad.h"
 #include "hci.h"
 #include "hci_state.h"
 #include "input_device.h"
@@ -33,6 +34,13 @@ static u8 hci_page_scan_enable;
 static u8 hci_read_stored_link_key_read_all;
 /* Other variables */
 static u16 last_hci_virt_con_handle;
+static u16 last_command;
+static bool stands_aside;
+
+bool hci_state_stands_aside(void)
+{
+    return stands_aside;
+}
 
 /* Simulated HCI state */
 static struct {
@@ -162,6 +170,18 @@ void hci_state_handle_hci_cmd_from_host(void *data, u32 length, bool *fwd_to_usb
         return;
     }
 
+    /* RiftWii's own driver for GameCube games, which knows the Pro Controller (as Nintendont's
+     * does): it asks for the stored keys right after its reset, and has room for 8. The Wii's
+     * stack and libogc's set the controller up first */
+    if (opcode == HCI_CMD_RESET) {
+        stands_aside = false;
+    } else if (opcode == HCI_CMD_READ_STORED_LINK_KEY && last_command == HCI_CMD_RESET) {
+        stands_aside = true;
+        bt_ds4_stand_aside();
+        dbglog(DL_ACL_LIBOGC, 2, 0, 0);
+    }
+    last_command = opcode;
+
     if (fake_wiimote_mgr_handle_hci_cmd_from_host(hdr)) {
         *fwd_to_usb = false;
         return;
@@ -253,7 +273,7 @@ void hci_state_handle_hci_cmd_from_host(void *data, u32 length, bool *fwd_to_usb
     case HCI_CMD_READ_STORED_LINK_KEY: {
         hci_read_stored_link_key_cp *cp = payload;
         /* Save requested info to patch the corresponding Command Complete Event */
-        hci_read_stored_link_key_read_all = cp->read_all;
+        hci_read_stored_link_key_read_all = cp->read_all && !stands_aside;
         break;
     }
         TRANSLATE_CON_HANDLE(HCI_CMD_READ_AUTO_FLUSH_TIMEOUT, hci_read_auto_flush_timeout_cp)
@@ -333,6 +353,13 @@ void hci_state_handle_hci_event_from_controller(void *data, u32 length)
     case HCI_EVENT_INQUIRY_COMPL:
         fake_wiimote_mgr_inquiry(false);
         break;
+    case HCI_EVENT_CON_REQ: {
+        hci_con_req_ep *ep = payload;
+        /* (A real Wii Remote, whose address the GamePad may have borrowed) */
+        gamepad_claim(ep->bdaddr.b);
+        fake_wiimote_mgr_claim(&ep->bdaddr);
+        break;
+    }
     case HCI_EVENT_CON_COMPL: {
         hci_con_compl_ep *ep = payload;
         /* The BT controller sent us the *physical* HCI handle for the new connection.

@@ -1,5 +1,5 @@
-# ProMote: fakemote for the Wii U Pro Controller
-_For the Wii U's Wii mode (vWii): a Wii U Pro Controller plays Wii games
+# ProMote: the Wii U Pro Controller and GamePad in Wii mode
+_For the Wii U's Wii mode (vWii): a Wii U Pro Controller or the Wii U GamePad plays Wii games
 as a Classic Controller, a Wii Remote + Nunchuk, or a Wii Remote on its own, with eight
 layouts you can remap._
 
@@ -9,10 +9,10 @@ those is still in the source but left out of this build to make room: use theirs
 those controllers.
 
 ## Controls
-A Wii U Pro Controller the console is paired with connects when one of its buttons is
-pressed. There are eight layouts: hold the right stick click (R3) and press the D-pad, or
-hold it for a moment and then press A, B, X or Y. The LEDs show which one is on, with a short
-buzz. **It starts as a Classic Controller** unless set otherwise.
+The GamePad, or a Wii U Pro Controller the console is paired with, connects when one of its
+buttons is pressed. There are eight layouts: hold the right stick click (R3) and press the D-pad, A, B,
+X or Y. The LEDs show which one is on, with a short buzz. **It starts as a Classic Controller**
+unless set otherwise.
 
 | R3 + | Layout, as it comes | LEDs |
 |:--|:--|:--|
@@ -86,20 +86,48 @@ Everything above can be changed. On the Wii U Menu press **L + D-pad down + minu
 | Aim Limit (left / right), (up / down) | How far from the center the pointer can go. |
 | Reset This Layout | Press A to get the original back. |
 
-**General → Default Controller Mode** is the layout each game starts with (R3 + right as it
-comes). Changes are saved when you close the settings and apply the next time you start Wii
+**General → Default mode** is the layout games start with (R3 + right as it comes).
+
+**General → Save mode per game** (on as it comes): switch layouts in a game, and it starts with
+that layout the next time. It's saved about 3 seconds after you switch, for the last 63 games you
+switched in. Homebrew isn't remembered.
+
+Changes in the settings are saved when you close them and apply the next time you start Wii
 mode or a Wii game: no restart needed. HOME and the right stick click can't be changed.
+
+## The Wii U GamePad
+
+The GamePad works as a controller in Wii mode, in the Wii Menu, in loaders such
+as USB Loader GX and in the games started there, as well as in the Wii games on the Wii U Menu.
+It has the same eight layouts, R3 shortcuts and settings as the Pro Controller. Press a button on
+it to connect.
+
+- **Starting Wii mode:** the Wii U no longer asks where to show the picture. It goes to the TV
+  and the GamePad, to the GamePad alone if there's no TV, or to the TV alone if the GamePad is
+  off. **To be asked, hold L on the GamePad while Wii mode starts**; A on the GamePad then
+  answers *TV and GamePad*. With *TV only*, the GamePad is off in Wii mode.
+- **Both controllers:** use the GamePad, the Pro Controller, or both. Whichever connects first is
+  player 1, and a single-player game takes only that one.
+- **What it can't do:** no rumble, touch screen or motion, and no LEDs to show the layout.
+- If a game disconnects it, wait two seconds and press a button again.
+- **Wii games on the Wii U Menu:** ProMote switches the GamePad on by itself, also in games
+  with no GamePad option. If a game asks which controller to use, either choice works. For Nintendo's
+  own GamePad support instead, set **General → GamePad (Wii U Menu games)** to
+  *Nintendo's own support*; the Pro Controller then doesn't connect in games started in GamePad mode.
+- **GameCube games in Nintendont:** the GamePad works, as a Classic Controller, and the Pro Controller
+  uses Nintendont's own support, rumble included. That goes for Nintendont in Wii mode and for
+  injects and forwarders on the Wii U Menu. If one of those asks which controller to use, choose the GamePad.
+- **GameCube games in RiftWii** use RiftWii's own controller support, which is for the Pro Controller.
 
 ## Installation
 Download a release and follow its README. In short: copy `promote.wps` to
-`wiiu/environments/aroma/plugins` on the SD card and restart the console. It's an Aroma
+`wiiu/environments/aroma/plugins` on the SD card and restart the console (to update, replace it). It's an Aroma
 plugin (`wiiu-plugin/`) that brings ProMote into all of Wii mode, and into the Wii games on the
-Wii U Menu (eShop games and Wii VC injects); nothing is installed there. If such a game asks,
-choose the Wii Remote, not the GamePad: in GamePad mode the controller doesn't connect.
+Wii U Menu (eShop games and Wii VC injects); nothing is installed there.
 
 **Not on Aroma? Use [v0.3](https://github.com/yossariano/fakemote-wiiupro/releases).** Up to
 then ProMote was a cIOS for one slot, with an installer for it. The plugin stays out of such a
-slot.
+slot, so games that use it don't get the plugin's layouts and settings: set them to IOS 249.
 
 ## Compilation
 
@@ -143,13 +171,24 @@ The Bluetooth DS4's speaker is left out too, unless configured with
 `-DFAKEMOTE_DS4_SPEAKER=ON` (which then doesn't link until room is made).
 
 ## Credits
+
+**ProMote**
+- [xerpi](https://github.com/xerpi), who made fakemote, which all of this is built on
+- [itskobold](https://github.com/itskobold/fakemote), whose Bluetooth controller work ProMote grew out of
+- Alberto Mardegan, for [Embedded Game Controller](https://github.com/embedded-game-controller/embedded-game-controller) and work on fakemote
+- TeleTubby666, whose measurements of the two Wii mode boot programs helped get the GamePad working
+- V10lator, whose c2w_patcher showed the way to starting Wii mode with a changed boot program
+- Maschell and the Aroma contributors, for Aroma, its plugin system and libmocha
+- [WiiUBrew](https://wiiubrew.org/) contributors
+- Everyone who tested it and reported problems
+
+**From fakemote** (xerpi's thanks)
 - [Dolphin emulator](https://dolphin-emu.org/) developers
 - [Wiibrew](https://wiibrew.org/) contributors
 - [d2x cIOS](https://github.com/davebaol/d2x-cios) developers
 - [Aurelio Mannara](https://twitter.com/AurelioMannara/)
 - _neimod_, for their [Custom IOS Module Toolkit](http://wiibrew.org/wiki/Custom_IOS_Module_Toolkit)
-- Everybody else who helped me!
-- ...and everybody who made Wii's scene a reality! 👍
+- Everybody else who helped, and everybody who made Wii's scene a reality! 👍
 
 ## Disclaimer
 ````

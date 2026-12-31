@@ -37,7 +37,7 @@ WUPSStorageError WUPSStorageAPI_GetItem(wups_storage_item, const char *, WUPSSto
 static void open_menu()
 {
     items.clear(); added.clear(); cats = { "" }; parent = { 0 }; gone = { false };
-    WUPSConfigCategoryHandle r{}; slots_menu_opened(); slots_add_default_to_menu(r); slots_add_to_menu(r);
+    WUPSConfigCategoryHandle r{}; slots_menu_opened(); slots_add_gamepad_to_menu(r); slots_add_default_to_menu(r); slots_add_to_menu(r);
     for (size_t c = 1; c < cats.size(); c++) CHECK(parent[c] != ~0u); /* none left out */
     for (auto &a : added) { const std::string k = path(a.first.first) + a.first.second; CHECK(!items.count(k)); items[k] = a.second; }
 }
@@ -79,7 +79,7 @@ int main()
     const struct slots *s = slots_now();
     slots_load(); CHECK(!memcmp(s, &slots, sizeof(slots)));
     open_menu(); printf("%zu items on %zu pages\n", items.size(), cats.size() - 1);
-    CHECK(items.size() == 1 + SLOT_COUNT * (7 + KEY_COUNT));
+    CHECK(items.size() == 4 + SLOT_COUNT * (7 + KEY_COUNT));
     CHECK(!slots_menu_closed() && !stores);
     /* every item, each of its values: one byte each, there the next time; its default back */
     int n = 0; std::map<size_t, std::string> bytes;
@@ -126,7 +126,7 @@ int main()
         for (int i = 0; i < 13; i++) o.callbacks.onInput(o.context, p);
         CHECK(shown(k) == "9 down");
     }
-    set(XP "Pointer Height (taps of R3 + ZL/ZR)", "7 up"); set(XP "Aim Sensitivity", "200%"); set(XP "Aim Limit (up / down)", "50%"); set("Default Controller Mode", "R3 + left");
+    set(XP "Pointer Height (taps of R3 + ZL/ZR)", "7 up"); set(XP "Aim Sensitivity", "200%"); set(XP "Aim Limit (up / down)", "50%"); set("Default mode", "R3 + left");
     set(PAGE "R3 + left/Attachment", "Classic Controller");
     CHECK(slots_menu_closed() && s->slot[SLOT_X].buttons[ATTACHED_NUNCHUK][KEY_ZR] == DO_SHAKE_NUNCHUK && s->slot[SLOT_X].height == -7 && s->slot[SLOT_X].speed == 8 && s->slot[SLOT_X].reach_y == 50 && s->start == SLOT_LEFT && s->slot[SLOT_LEFT].attached == ATTACHED_CLASSIC);
     open_menu(); for (size_t c = 1; c < cats.size(); c++) if (cats[c].find("R3") == 0) printf("  %s\n", cats[c].c_str());
@@ -136,12 +136,16 @@ int main()
     press(XC "Reset This Layout", WUPS_CONFIG_BUTTON_A); CHECK(shown(XC "Reset This Layout", true) == "nothing changed" && shown(XC "Button Mapping/ZR") == "A" && shown(XC "Aim Sensitivity") == "100%");
     CHECK(slots_menu_closed() && !memcmp(&s->slot[SLOT_X], &slots.slot[SLOT_X], sizeof(struct slot)) && s->slot[SLOT_LEFT].attached == ATTACHED_CLASSIC);
     CHECK(!slots_menu_closed());
+    /* a game's own mode: on as it comes, and stored when off */
+    open_menu(); CHECK(shown("Save mode per game") == "enabled" && !s->one_mode);
+    set("Save mode per game", "disabled"); CHECK(slots_menu_closed() && s->one_mode == 1);
+    slots_load(); open_menu(); CHECK(shown("Save mode per game") == "disabled" && s->start == SLOT_LEFT);
     const std::vector<uint8_t> good = stored;
     /* nonsense stored: as they come */
     for (size_t b = 0; b < sizeof(slots); b++) {
         stored = good; stored[b] = 0xEE; slots_load();
-        const bool pad = b >= 9 && b < 12, height = b >= 12 && (b - 12) % sizeof(struct slot) == 3; /* (-18: means something) */
-        if (!pad && !height) CHECK(!memcmp(s, &slots, sizeof(slots)));
+        const bool height = b >= 12 && (b - 12) % sizeof(struct slot) == 3; /* (-18: means something) */
+        if (!height) CHECK(!memcmp(s, &slots, sizeof(slots)));
     }
     for (size_t k = 0; k < good.size(); k++) { stored = good; stored.resize(k); slots_load(); CHECK(!memcmp(s, &slots, sizeof(slots))); }
     stored = good; stored.push_back(0); slots_load(); CHECK(!memcmp(s, &slots, sizeof(slots)));

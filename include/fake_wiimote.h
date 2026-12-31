@@ -74,6 +74,7 @@ typedef struct fake_wiimote_t {
     /* Buttons */
     u16 buttons;
     bool input_dirty;
+    bool report_owed; /* a first one in the mode just set (Nintendont) */
     /* Accelerometer */
     u16 acc_x, acc_y, acc_z;
     /* Rumble */

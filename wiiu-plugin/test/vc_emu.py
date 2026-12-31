@@ -54,7 +54,7 @@ diff=sorted(set(diff)); n=len(ph); head=bytes(u.mem_read(HEAD,0x1000)); old=fw[E
 if LEFT: assert not diff and head[:len(old)]==old; print('left alone, starts as it was'); sys.exit()
 oh1=next(p for p in ph if p[2]==0x138b0000); assert len(diff)==5 and diff[2]==0xffff0844 and W(diff[2])==0x139a4000 and diff[3]==0xffff0de0 and struct.unpack('>6I',u.mem_read(diff[4]-8,24))==(HEAD,HEAD,0x80000,15,3,1) and oh1[2]<diff[0]<diff[1]<oh1[2]+oh1[4],[hex(x) for x in diff]
 mph=[struct.unpack_from('>8I',M,be(M,0x1c)+32*i) for i in range(struct.unpack_from('>H',M,0x2c)[0])]; k=M.find(b'FKMV'); host=be(M,k+12); text,data=[p for p in mph if p[0]==1 and p[2]>=0x13970000]
-assert u.mem_read(text[2],text[4])==M[text[1]:text[1]+text[4]]; q=bytearray(u.mem_read(data[2],data[4])); queue=be(q,host-data[2]); struct.pack_into('>I',q,host-data[2],0x138b5004); assert q==M[data[1]:data[1]+data[4]],'ProMote differs'
+assert u.mem_read(text[2],text[4])==M[text[1]:text[1]+text[4]]; q=bytearray(u.mem_read(data[2],data[4])); queue=be(q,host-data[2]); ALONE=os.environ.get('ALONE')=='1'; assert be(q,host-data[2]+4)==ALONE,'not told what for'; struct.pack_into('>2I',q,host-data[2],0x138b5004,0); assert q==M[data[1]:data[1]+data[4]],'ProMote differs'
 bss=next(p for p in ph if 0x138b0000<p[2]<0x138c0000 and not p[4]); assert queue==bss[2]+4
 for a,nr,h in ((diff[0],0x0e,'recv'),(diff[1],0x2a,'reply')):
     o=a-oh1[2]; w=be(fw,E+oh1[1]+o); tgt=(o+8+4*(w&0xffffff))&0x3ffffff; assert w>>24==0xea and be(fw,E+oh1[1]+tgt)==0xe6000010|nr<<5,h      # was: that system call
@@ -83,7 +83,7 @@ def kernel_start():
     for p in (text,data):
         x=[g for g in maps if g[1]&0x7fffffff==p[2]]; ln=(p[5]+0xfff)&~0xfff; acc=2 if p[6]&1 else 3; assert x==[(p[2],p[2],ln,15,acc,1),(p[2],p[2]|0x80000000,ln,15,acc,0)],[tuple(map(hex,g)) for g in x]
     assert not [g for g in maps if g[0]<0x139b0000 and g[0]+g[2]>0x139a4000]      # what "again" needs: nobody's
-    f=bytearray(M[data[1]:data[1]+data[4]]); struct.pack_into('>I',f,host-data[2],queue); assert u.mem_read(data[2],data[5])==bytes(f)+b'\0'*(data[5]-data[4]) and u.mem_read(text[2],text[4])==M[text[1]:text[1]+text[4]]
+    f=bytearray(M[data[1]:data[1]+data[4]]); struct.pack_into('>2I',f,host-data[2],queue,ALONE); assert u.mem_read(data[2],data[5])==bytes(f)+b'\0'*(data[5]-data[4]) and u.mem_read(text[2],text[4])==M[text[1]:text[1]+text[4]]
     for p in ph:
         if p[0]==1 and p[4] and not (tail and p is ph[-1]) and p[2]!=HEAD and p[2] not in (0xffff0000,0x138b0000) and p[2]<0xfff00000 and p[2]==p[3]: assert bytes(u.mem_read(p[3],p[4]))==fw[E+p[1]:E+p[1]+p[4]],hex(p[2])
     return L0

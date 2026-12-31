@@ -96,6 +96,25 @@ int main(void)
     conf_pads_place_fakes(&p, fakes, 2, &changed);
     for (u8 *b = (u8 *)&p.active; b < (u8 *)(&p + 1); b++) assert(*b == 0x5A);
 
+    /* The Wii U's list: ours added in place, the rest of the file untouched */
+    static u8 w[CONF_WIIU_SIZE], was[CONF_WIIU_SIZE];
+    memset(w, 0x5A, sizeof(w));
+    memcpy(w, "WiiU", 4);
+    memset(&p, 0, sizeof(p));
+    put_real(&p, 0, 1); p.num_registered = 1;
+    memcpy(w + CONF_WIIU_PADS, &p, sizeof(p));
+    memcpy(was, w, sizeof(w));
+    assert(CONF_WIIU_PADS + sizeof(p) == 0x491);
+    assert(!conf_wiiu_place_fakes(w, CONF_WIIU_SIZE - 1, fakes, 2) && !memcmp(w, was, sizeof(w)));
+    assert(!conf_wiiu_place_fakes(w, -106, fakes, 2) && !memcmp(w, was, sizeof(w)));
+    assert(conf_wiiu_place_fakes(w, CONF_WIIU_SIZE, fakes, 2));
+    memcpy(&p, w + CONF_WIIU_PADS, sizeof(p));
+    assert(p.num_registered == 3 && is_real(&p, 0, 1) && is_fake(&p, 1, 0) && is_fake(&p, 2, 1));
+    assert(!memcmp(w, was, CONF_WIIU_PADS) && !memcmp(w + 0x491, was + 0x491, sizeof(w) - 0x491));
+    assert(!conf_wiiu_place_fakes(w, CONF_WIIU_SIZE, fakes, 2));
+    w[0] = 'w'; w[CONF_WIIU_PADS] = 0;
+    assert(!conf_wiiu_place_fakes(w, CONF_WIIU_SIZE, fakes, 2) && w[CONF_WIIU_PADS] == 0);
+
     puts("conf tests PASSED");
     return 0;
 }

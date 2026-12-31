@@ -28,4 +28,9 @@ bool fake_wiimote_mgr_handle_hci_cmd_from_host(const hci_cmd_hdr_t *hdr);
 bool fake_wiimote_mgr_handle_acl_data_out_request_from_host(u16 hci_con_handle,
                                                             const hci_acldata_hdr_t *hdr);
 
+/* One of the two made-up addresses */
+bool fake_wiimote_mgr_is_fake(const bdaddr_t *bdaddr);
+/* A real controller connects with this address: a fake Wiimote that borrowed it hangs up */
+void fake_wiimote_mgr_claim(const bdaddr_t *bdaddr);
+
 #endif

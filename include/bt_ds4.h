@@ -49,6 +49,9 @@ void bt_ds4_add_stack_device(const u8 *bdaddr);
 /* The address (as above) of a connected Wii U Pro Controller that was added so;
  * false for any other device */
 bool bt_ds4_pro_address(const egc_input_device_t *device, u8 *bdaddr);
+/* A paired one's that isn't connected, if there is one */
+bool bt_ds4_pro_unused(u8 *bdaddr);
+extern const egc_device_description_t bt_ds4_pro_description;
 /* How many paired Wii U Pro Controllers were added */
 int bt_ds4_num_pro(void);
 /* Whether Wii U Pro Controllers are taken at all (they are unless turned off) */
@@ -68,6 +71,8 @@ int bt_ds4_num_listed(void);
 
 /* The software stack reset the controller (HCI_Reset): every connection is gone */
 void bt_ds4_reset(void);
+/* Every controller is the stack's, until its next reset */
+void bt_ds4_stand_aside(void);
 
 /* An HCI event from the controller, before the software stack sees it.
  * Returns the new length of the event: 0 if it must not be delivered at all

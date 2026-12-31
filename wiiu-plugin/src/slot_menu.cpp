@@ -73,9 +73,12 @@ static const Choice starts[] = {
     { SLOT_A, "R3 + A" }, { SLOT_B, "R3 + B" }, { SLOT_X, "R3 + X" }, { SLOT_Y, "R3 + Y" },
 };
 static_assert(COUNT(starts) == SLOT_COUNT);
+static const Choice gamepads[] = { { 0, "ProMote" }, { 1, "Nintendo's own support" } };
+static const Choice one_modes[] = { { 0, "enabled" }, { 1, "disabled" } };
+static const Choice wii_gamepads[] = { { 0, "ProMote" }, { 1, "off" } };
 
 /* An item: which layout, and what of it */
-enum { F_ATTACHED, F_POINTER, F_HEIGHT, F_SPEED, F_REACH_X, F_REACH_Y, F_RESET, F_START, F_KEYS,
+enum { F_ATTACHED, F_POINTER, F_HEIGHT, F_SPEED, F_REACH_X, F_REACH_Y, F_RESET, F_START, F_GAMEPAD, F_WII_GAMEPAD, F_ONE_MODE, F_KEYS,
        F_COUNT = F_KEYS + (int)KEY_COUNT };
 struct Item {
     uint8_t slot, field;
@@ -112,6 +115,9 @@ static uint8_t *choice_in(struct slots *s, const Item *item, const Choice **c, i
     case F_REACH_X: return IS(reaches, slot->reach_x);
     case F_REACH_Y: return IS(reaches, slot->reach_y);
     case F_START: return IS(starts, s->start);
+    case F_GAMEPAD: return IS(gamepads, s->gamepad_off);
+    case F_WII_GAMEPAD: return IS(wii_gamepads, s->wii_gamepad_off);
+    case F_ONE_MODE: return IS(one_modes, s->one_mode);
     case F_POINTER:
     case F_HEIGHT:
     case F_RESET: return nullptr;
@@ -258,7 +264,8 @@ static void add(WUPSConfigCategoryHandle cat, int i, int f, const char *name)
 /* What was stored: only what means something here */
 static bool sound(const struct slots *s)
 {
-    if (s->magic != SLOTS_MAGIC || s->version != SLOTS_VERSION || s->start >= SLOT_COUNT)
+    if (s->magic != SLOTS_MAGIC || s->version != SLOTS_VERSION || s->start >= SLOT_COUNT || s->gamepad_off > 1 ||
+        s->wii_gamepad_off > 1 || s->one_mode > 1)
         return false;
     for (const struct slot &slot : s->slot) {
         if (slot.attached >= ATTACHED_COUNT || slot.pointer_stays > 1 || slot.pointer_hidden > 1 ||
@@ -327,9 +334,16 @@ void slots_menu_opened(void)
     draft = current;
 }
 
+void slots_add_gamepad_to_menu(WUPSConfigCategoryHandle cat)
+{
+    add(cat, 0, F_GAMEPAD, "GamePad (Wii U Menu games)");
+    add(cat, 0, F_WII_GAMEPAD, "GamePad (Wii mode)");
+}
+
 void slots_add_default_to_menu(WUPSConfigCategoryHandle cat)
 {
-    add(cat, 0, F_START, "Default Controller Mode");
+    add(cat, 0, F_START, "Default mode");
+    add(cat, 0, F_ONE_MODE, "Save mode per game");
 }
 
 void slots_add_to_menu(WUPSConfigCategoryHandle root)

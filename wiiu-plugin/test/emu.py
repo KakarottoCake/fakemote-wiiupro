@@ -5,7 +5,7 @@ IOS_DIR=<IOS folders> MODULE=<FAKEMOTE-friiv.app> OWN=252,253 emu.py 80,58,58n,2
 import os,re,struct,sys,hashlib; ARGS=sys.argv[1:]
 from unicorn import *; from unicorn.arm_const import *
 D=os.path.dirname(os.path.abspath(__file__)); exec(open(D+'/ioslib.py').read())
-OWN=[int(x) for x in os.environ.get('OWN','').split(',') if x]; NOT_NIN=os.environ.get('NOT_NIN','1')=='1'; NIN=1058
+OWN=[int(x) for x in os.environ.get('OWN','').split(',') if x]; NOT_NIN=int(os.environ.get('NOT_NIN','1')); NIN=1058
 blob=bytearray(open(D+'/../hook/hook.bin','rb').read()); assert blob[80:120]==b'\0'*40
 for n in OWN: o=80+(n>>5)*4; struct.pack_into('>I',blob,o,struct.unpack_from('>I',blob,o)[0]|1<<(n&31))
 struct.pack_into('>I',blob,112,NOT_NIN); blob=bytes(blob)
@@ -119,11 +119,11 @@ def modules(l,n):
         ph=[struct.unpack_from('>8I',d,be(d,0x1c)+32*i) for i in range(struct.unpack_from('>H',d,0x2c)[0])]
         for p in ph:    # memory of any module not in this map
             if p[0]==1 and p[2] and not 0x138b0000<=p[2]<0x138c0000 and not 0x10000000<=p[2]<0x14000000 and not (0x20000000<=p[2]<0x20800000): break
-        u.mem_write(0x13970000,b'\xEE'*0x18000)
+        u.mem_write(0x13970000,b'\xEE'*0x19000)
         u.reg_write(UC_ARM_REG_R0,0x13ac0800); u.reg_write(UC_ARM_REG_SP,0x13ac1000); u.reg_write(UC_ARM_REG_CPSR,0x21f|0x20); u.reg_write(UC_ARM_REG_LR,0x08000001)
         for i in range(4,12): u.reg_write(UC_ARM_REG_R0+i,0x1000+i)
         run(start,0x08000000,thumb=True); assert [R(i) for i in range(4,12)]==[0x1000+i for i in range(4,12)] and u.reg_read(UC_ARM_REG_SP)==0x13ac1000
-        want=oh1 and n not in OWN and not (n==NIN and NOT_NIN); wr=(0x138b3670,0x138b3708) if n==62 else (0x138b3660,0x138b36f8); assert len(thr)==1+want,(n,idx,thr)
+        want=oh1 and n not in OWN and not (n==NIN and NOT_NIN==1); wr=(0x138b3670,0x138b3708) if n==62 else (0x138b3660,0x138b36f8); assert len(thr)==1+want,(n,idx,thr)
         nt=next(p for p in ph if p[0]==4); w=struct.unpack_from('>13I',d,nt[1]); assert thr[0]==[w[6],w[4],w[12],w[10],w[8],1,21],([hex(x) for x in thr[0]],w)
         for p in ph:
             if p[0]!=1 or not p[2]: continue
@@ -137,13 +137,16 @@ def modules(l,n):
                 if p[0]!=1 or not p[2]: continue
                 got=bytearray(u.mem_read(p[2],p[5])); f=bytearray(MODULE[p[1]:p[1]+p[4]]+b'\0'*(p[5]-p[4]))
                 k=MODULE.find(b'FKMV'); rec=be(MODULE,k+8)
-                if p[2]<=rec<p[2]+p[5]: o=rec-p[2]; assert got[o:o+4]==b'RLHK' and be(got,o+64)==W(HOME+64); got[o:o+80]=b'\0'*80
+                if p[2]<=rec<p[2]+p[5]: o=rec-p[2]; assert got[o:o+4]==b'RLHK' and be(got,o+64)==W(HOME+64); assert be(got,o+8)==1; got[o:o+80]=b'\0'*80
+                h=be(MODULE,k+12)+4     # told to be there for the GamePad only?
+                if p[2]<=h<p[2]+p[5]: assert be(got,h-p[2])==(n==NIN and NOT_NIN==2); got[h-p[2]:h-p[2]+4]=b'\0'*4
                 assert got==f,'ProMote differs'
                 for g in range(p[2],p[2]+p[5],0x1000): assert perms[g]==(g,15,2 if p[6]&1 else 3,1) and perms[g|0x80000000]==(g,15,2 if p[6]&1 else 3,0),perms[g]
+            assert perms[0x139a3000]==(0x0d800000,15,3,0) # the hardware's registers
             nt=next(p for p in pp if p[0]==4); w=struct.unpack_from('>13I',MODULE,nt[1]); assert thr[1]==[w[6],w[4],w[12],w[10],w[8],1,22],thr[1]
             for a,o,h in ((wr[0],12,'recv'),(wr[1],4,'reply')):
                 x=W(a); t=(a+8+((x&0xffffff)<<2))&0xffffffff if not x&0x800000 else a+8+(((x&0xffffff)-0x1000000)<<2); assert x>>24==0xea and W(t)==0xe51ff004 and W(t+4)==be(MODULE,k-o),hex(t)
-        else: assert bytes(u.mem_read(0x13970000,0x18000))==b'\xEE'*0x18000
+        else: assert bytes(u.mem_read(0x13970000,0x19000))==b'\xEE'*0x19000
         if oh1: seen+=1; print('   IOS',n if n!=NIN else '58 of Nintendont',': its controller code started',('WITH ProMote, thread',[hex(x) for x in thr[1]]) if want else 'as it was','| record',[hex(W(HOME+0x3c+4*i)) for i in range(5)])
     assert seen==1; u.mem_write(cur,was)
     for h in hits+SK: u.hook_del(h)

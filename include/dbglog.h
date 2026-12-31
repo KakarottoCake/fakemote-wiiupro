@@ -7,7 +7,11 @@
  * on the console. Holding Share + Options on any controller (USB or Bluetooth)
  * saves it to the NAND (a DS4's light bar flashes green, red if it failed), and
  * ds4pair copies it to the SD card. tools/dbglog.py decodes it. */
-#define DBGLOG_PATH "/shared2/sys/ds4wiibt.log"
+#ifdef FAKEMOTE_WIIU_ONLY
+#define DBGLOG_PATH "/shared2/sys/promote.dbg" /* (promote.log is the plugin's, on the SD card) */
+#else
+#define DBGLOG_PATH "/shared2/sys/ds4wiibt.log" /* (the name PairMyDS4 looks for) */
+#endif
 
 enum {
     DL_HOST_CMD = 1,  /* a: 1 held, 2 handed down; b: opcode; c: first parameter bytes */
@@ -133,10 +137,11 @@ enum {
     DL_HID_ERR,          /* answered with an error: a: ID, b: error, c: address */
     DL_FAKE_DROPPED,     /* the stack disconnects a fake Wiimote: a: fake Wiimote, b: reason,
                           * c: ticks since its channels opened, up to 255 */
+    DL_GAMEPAD,          /* gamepad.c: a: 0x21, the GamePad became a player (b) with a lent address (c) */
 };
 
 /* Bumped with each build put on the card: the log says which one ran */
-#define FAKEMOTE_VERSION 90
+#define FAKEMOTE_VERSION 232
 
 void dbglog(u8 code, u8 a, u16 b, u16 c);
 /* Counts the periodic timer's 5 ms ticks; returns the count */

@@ -9,11 +9,11 @@ clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -
 ./test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
-  pro_test.c $R/source/bt_ds4.c $R/source/sbc_enc.c -o pro_test
+  -DTEST_ALONE pro_test.c $R/source/bt_ds4.c $R/source/sbc_enc.c -o pro_test
 ./pro_test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
-  input_test.c $R/source/input_device.c $R/source/button_map.c $R/source/slots.c -o input_test
+  -DTEST_ALONE input_test.c $R/source/input_device.c $R/source/button_map.c $R/source/slots.c -o input_test
 ./input_test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -Wno-implicit-enum-enum-cast -Wno-unused-function \
   -fsanitize=address,undefined -fno-sanitize-recover=undefined \
@@ -33,3 +33,16 @@ clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -
   -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
   conf_test.c $R/source/conf.c -o conf_test
 ./conf_test
+clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+  -DFAKEMOTE_STATIC_HOOKS -I$R/include -I$R/embedded-game-controller/embedded-game-controller \
+  -I$R/embedded-game-controller/cios-lib gamepad_test.c $R/source/gamepad.c -o gamepad_test
+./gamepad_test
+clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+  -DFAKEMOTE_STATIC_HOOKS -I$R/include -I$R/embedded-game-controller/embedded-game-controller \
+  -I$R/embedded-game-controller/cios-lib gamepad_wii_test.c $R/source/gamepad.c -o gamepad_wii_test
+./gamepad_wii_test
+clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+  -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
+  game_modes_test.c $R/source/game_modes.c -o game_modes_test
+./game_modes_test
+./game_modes_test other

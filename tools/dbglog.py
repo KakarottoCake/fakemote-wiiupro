@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Decode fakemote's diagnostic log (sd:/ds4wiibt.log, copied there by ds4pair).
+"""Decode ProMote's diagnostic log (/shared2/sys/promote.dbg in Wii-mode storage; other
+builds of fakemote: sd:/ds4wiibt.log, copied there by ds4pair).
 
-Usage: tools/dbglog.py [path to ds4wiibt.log]
+Usage: tools/dbglog.py <path to the log>
 """
 import struct, sys
 
@@ -245,6 +246,22 @@ def describe(code, a, b, c):
         return f"stack asks     {names.get(n, f'report 0x{n:02X}')}: {b:04X} {c:04X}{ch}"
     if code == 64:
         return f"ANSWERED ERROR report 0x{a:02X}, error {b}, address 0x{c:04X}"
+    if code == 66: # TEST (gamepad_bus.c)
+        v = b << 16 | c
+        regs = ("I2C control", "I2C status", "resets 5E4", "clocks 5E8", "bus access 5B4", "0x664")
+        if a < 6: return f"GamePad bus    {regs[a]}: {v:08x}"
+        if a == 0x10: return f"GamePad bus    {b} good, {c} with a bad checksum"
+        if a == 0x11: return f"GamePad bus    {b} errors, {c} without an answer"
+        if a == 0x12: return f"GamePad bus    {b} of another length; answer waited for: {c}"
+        if a == 0x13: return f"GamePad bus    last wait: for {b:x}, status {c:04x}"
+        if a < 0x17: return f"GamePad bus      last bytes: {v:08x}"
+        if a == 0x20: return f"GamePad        live: count {b:02x}, then {c:02x}"
+        if a == 0x21: return f"GamePad        a player: {b}, address lent: {c}"
+        if a & 0xF0 == 0x30: return f"GamePad        buttons {b:04x} (count {c:04x}); live {a >> 1 & 1}, a player {a & 1}"
+        if a == 0x23: return f"link keys      ProMote's queued for the stack: result {v:x}"
+        if a == 0x24: return f"Wii U's list   conf.bin: result {v if v < 1 << 31 else v - (1 << 32)}"
+        if a == 0x25: return f"Wii U's list   {b} controllers as the Wii U gave it, {c} with ProMote's"
+        if a == 0x22: return f"GamePad        registers mapped: {b:x}; switched off {c >> 8}, in a Wii VC {c & 255}"
     if code == 65:
         return f"STACK DROPS    fake Wiimote {a}, reason 0x{b:02X}, {c * 5} ms after its channels opened"
     if code == 62:
@@ -275,21 +292,41 @@ def describe(code, a, b, c):
 # bt_ds4.c's audio_cfgs[]: (ACL packets in the controller at most, ACL packet bytes)
 cfgs = [(5, 83), (7, 83), (6, 83), (4, 83), (7, 117)]
 
-data = open(sys.argv[1] if len(sys.argv) > 1 else "/Volumes/WII/ds4wiibt.log", "rb").read()
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+data = open(sys.argv[1], "rb").read()
 magic, nxt, now, saves = struct.unpack(">4sIII", data[:16])
+tail, data = data[1024:], data[:1024]
 N = (len(data) - 32) // 8
 assert magic == b"DS4L", magic
 kept = " (marked to keep: a combo save, a sound or a crash)" if saves & 0x80000000 else ""
 print(f"{nxt} events logged, saved {saves & 0x7FFFFFFF} time(s), at {now * 5 / 1000:.2f} s{kept}")
 # Facts kept in the header (DLN_* in dbglog.h); zero in logs from before them
 notes = struct.unpack(">8H", data[16:32])
-if notes[0]:
+if notes[0] >> 8 != 0x4C and notes[0]:
     print(f"timer ticks in a second of the dongle's clock (test tone): {notes[0]} to {notes[1]} (200 if on time)")
-if any(notes[2:8]):
+if notes[0] >> 8 != 0x4C and any(notes[2:8]):
     for i, (poll, frag) in enumerate(cfgs):
         sc = f"{notes[2 + i]} bytes/s" if notes[2 + i] else "not tried"
         print(f"  audio setting {i} (up to {poll} in the controller, ACL packets of {frag} bytes): {sc}")
     print(f"  kept: setting {notes[7] & 0xFF}" if notes[7] else "  trials not finished")
+if notes[0] >> 8 == 0x4C:
+    kinds = [notes[3 + i // 4] >> (12 - 4 * (i % 4)) & 15 for i in range(10)]
+    what = ", ".join(("ProMote's", "Pro Controller", "another")[k - 1] for k in kinds if k)
+    seen = [t for m, t in ((1, "ProMote's address taken"), (2, "ProMote's REFUSED"), (4, "own address taken"), (8, "own REFUSED")) if notes[6] & m]
+    print(f"paired list at this start (IOS{notes[2]}): {notes[0] & 255}: {what or 'none'}; {'ADDED ProMote' if notes[1] >> 8 else 'nothing to add'}; "
+          f"last active: {('none', 'ProMote', 'other')[notes[1] & 3]}; {', '.join(seen) or 'nothing connected'}")
+if tail[:4] == b"EARL" and len(tail) >= 32:
+    n, passed = struct.unpack(">II", tail[4:12])
+    print(f"--- the first {n} events of this start; {passed} messages went by before ProMote was ready")
+    at = struct.unpack(">5I", tail[12:32])
+    if at[0]:
+        what = ("settings readable", "Wii U's list done", "ready", "the stack's first command")
+        print("--- after ProMote's thread began: " + ", ".join(f"{w} {((x - at[0]) & 0xFFFFFFFF) / 1898.4:.0f} ms" if x else f"{w}: -" for w, x in zip(what, at[1:])))
+    for k in range(min(n, (len(tail) - 32) // 8)):
+        t, code, a, b, c = struct.unpack(">HBBHH", tail[32 + 8 * k:40 + 8 * k])
+        print(f"{t * 0.02:9.2f} s  {describe(code, a, b, c)}")
+    print("--- the last ones")
 first = max(0, nxt - N)
 # Times are 16-bit, in 20 ms units: they wrap every 21.8 minutes. Count back
 # from when the log was saved (now, 32-bit, 5 ms ticks).

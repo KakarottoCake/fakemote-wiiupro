@@ -46,10 +46,11 @@ struct choice {
     u32 own[8];     /* the slots with a ProMote or fakemote of their own, a bit each: a
                      * d2x module at the same addresses, loaded later than OH1. Left to
                      * it (../src/slot_scan.c). (The first IOS' number isn't known: 0) */
-    u32 not_nintendont; /* 1: ProMote stays out of Nintendont */
-    u32 skip;       /* the image (by count) that is Nintendont's, if that's so */
+    u32 not_nintendont; /* 1: ProMote stays out of Nintendont; 2: it's there for the GamePad only */
+    u32 skip;       /* the image (by count) that is Nintendont's, if that's so; for 2: with ONLY_GAMEPAD */
 };
 #define CHOICE(s) ((struct choice *)((s) + 1))
+#define ONLY_GAMEPAD 0x80000000u
 extern u8 blob_start[], blob_end[], pool_entry[], reload_entry[], read_entry[];
 
 /* Where a kernel has the two words: IOS 28..36 and 38; 37 and 41..55; 56..80
@@ -125,7 +126,7 @@ void give_hook(u32 *image, u32 version, struct state *me, const struct layout *l
     next->mirror_fn = l->mirror_fn;
     next->hist[next->count % N_HIST] = version;
     next->count++;
-    CHOICE(next)->skip = nintendont ? next->count : 0;
+    CHOICE(next)->skip = !nintendont ? 0 : CHOICE(me)->not_nintendont == 2 ? next->count | ONLY_GAMEPAD : next->count;
 }
 
 /* ProMote as mkpayload.py packs it */
@@ -133,7 +134,7 @@ struct payload {
     u32 text_at, text_len, data_at, data_len, data_mem;
     u32 recv, reply;    /* the jumps OH1 is to branch to */
     u32 record;         /* where it wants a copy of the state */
-    u32 host;           /* its word for where OH1 has its queue (vc.c) */
+    u32 host;           /* its word for where OH1 has its queue (vc.c); behind it, 1: only the GamePad's */
     u32 note[10];       /* its thread, as IOS' own modules tell theirs */
     u32 body[];
 };
@@ -169,6 +170,8 @@ static u32 start(struct state *s, const struct payload *p, u32 *note)
     volatile u32 *call;
     u32 i, *to;
 
+    struct map registers = { 0x0D800000, 0x139A3000, 0x1000, 15, 3, 0 };
+
     /* Which of the two OH1s (as main.c's Patch_OH1UsbModule). Its code is
      * readable to us only once it's mapped for all */
     if (map(s, OH1_PAGE, 0x1000, 15, 3))
@@ -191,11 +194,16 @@ static u32 start(struct state *s, const struct payload *p, u32 *note)
     to = (u32 *)p->data_at;
     for (i = 0; i < p->data_mem / 4; i++)
         to[i] = i < p->data_len / 4 ? p->body[p->text_len / 4 + i] : 0;
+    ((u32 *)p->host)[1] = CHOICE(s)->skip == (s->count | ONLY_GAMEPAD);
     s->started++;
     s->where |= 1u << (s->count & 31);
     s->result = 0;
     for (i = 0; i < sizeof(*s) / 4; i++)
         ((u32 *)p->record)[i] = ((u32 *)s)[i];
+    /* The hardware's registers for ProMote's own reads of the GamePad (../../source/
+     * gamepad_bus.c), at the last page of its memory: it uses none of it. Are they there?
+     * Told in place of pool_fn, which it has no use for */
+    ((u32 *)p->record)[2] = ((int (*)(struct map *))s->map_fn)(&registers) == 0;
     clean(p->text_at, p->text_len);
     clean(p->data_at, p->data_mem);
     if (map(s, p->text_at, p->text_len, 15, 2) || mirror(s, p->text_at, p->text_len, 15, 2) ||

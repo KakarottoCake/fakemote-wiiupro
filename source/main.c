@@ -7,6 +7,8 @@
 
 #include "bt_ds4.h"
 #include "dbglog.h"
+#include "gamepad.h"
+#include "slots.h"
 #include "button_map.h"
 #include "conf.h"
 #include "egc.h"
@@ -79,8 +81,16 @@ u32 hook_record[20] __attribute__((used));
 /* Where OH1 keeps its queue's number: in a Wii VC title's IOS, another build of it,
  * the plugin puts another address here (wiiu-plugin/hook/vc.c). Not zero, so it's in
  * .data, which the image brings along */
-u32 host_queue __attribute__((used, section(".data"))) = OH1_DEV_OH1_QUEUEID_ADDR;
-#define IN_WII_VC (*(volatile u32 *)&host_queue != OH1_DEV_OH1_QUEUEID_ADDR)
+u32 host_queue[2] __attribute__((used, section(".data"))) = { OH1_DEV_OH1_QUEUEID_ADDR };
+#define HOST_QUEUE (*(volatile u32 *)&host_queue[0])
+#define IN_WII_VC (HOST_QUEUE != OH1_DEV_OH1_QUEUEID_ADDR)
+
+/* The second word, by either hook: this IOS is Nintendont's, which knows the Pro Controller
+ * itself, rumble and all. Then the GamePad is all that's ours */
+bool gamepad_alone(void)
+{
+    return *(volatile u32 *)&host_queue[1] != 0;
+}
 #endif
 
 #ifdef FAKEMOTE_STATIC_HOOKS
@@ -93,6 +103,10 @@ static bool queue_known;
 /* Periodic timer with large period to tick fakedevices to check their state */
 static int periodic_timer_id;
 static int periodic_timer_cookie;
+#ifdef FAKEMOTE_STATIC_HOOKS
+static int gamepad_timer_id = -1;
+static int gamepad_timer_cookie;
+#endif
 
 /* SYSCONF, read and patched by main() before the OH1 hooks are installed. The
  * module's memory is fixed and nearly full: once main() is done with it, the
@@ -443,8 +457,11 @@ static int handle_oh1_dev_ioctlv(ipcmessage *recv_msg, ipcmessage **ret_msg, u32
     u16 wLength;
     u8 bEndpoint, bRequest;
 
-    /* Invalidate cache */
-    InvalidateVector(vector, inlen, iolen);
+    /* No cache invalidation here: the IOS kernel has done it for the PPC's requests, and one
+     * from a program on this CPU (Nintendont's kernel, in GameCube games) may be in the cache
+     * only: invalidated, it would be lost */
+    UNUSED(inlen);
+    UNUSED(iolen);
 
     switch (cmd) {
     case USBV0_IOCTLV_CTRLMSG: {
@@ -825,13 +842,16 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
     uintptr_t recv_data;
     ipcmessage *recv_msg;
     bool fwd_to_usb;
-
 #ifdef FAKEMOTE_STATIC_HOOKS
-    if (!static_ready)
+
+    if (IN_WII_VC)
+        gamepad_take(HOST_QUEUE);
+    if (!static_ready) {
         return os_message_queue_receive(queueid, (void *)ret_msg, flags);
+    }
     /* (We run in OH1's thread here: its data is ours to read) */
     if (!queue_known) {
-        orig_msg_queueid = *(volatile int *)*(volatile u32 *)&host_queue;
+        orig_msg_queueid = *(volatile int *)HOST_QUEUE;
         queue_known = true;
     }
 #endif
@@ -861,6 +881,9 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
             /* The Wii VC's own, for the GamePad: numbers, not messages. OH1's to handle */
             *ret_msg = (ipcmessage *)recv_data;
             break;
+        } else if (recv_data == (uintptr_t)&gamepad_timer_cookie) {
+            gamepad_bus_called();
+            fwd_to_usb = false;
 #endif
         } else if (recv_data == (uintptr_t)&periodic_timer_cookie) {
             /* 20 s in, once: save the log in a game or channel, where a failure
@@ -868,6 +891,8 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
              * the Homebrew Channel's apps (WiiFlow, PairMyDS4, title LULZ):
              * those run right after a failing game and would overwrite its log */
             u32 now = dbglog_tick();
+#ifdef FAKEMOTE_STATIC_HOOKS
+#endif
 #ifdef FAKEMOTE_STATIC_HOOKS
             /* Which IOS this is, and how the plugin's hook got here: for the
              * log, should it be asked for */
@@ -895,6 +920,13 @@ __attribute__((used)) static int OH1_IOS_ReceiveMessage_hook(int queueid, ipcmes
             egc_handle_events();
 #endif
             input_devices_tick();
+#ifdef FAKEMOTE_STATIC_HOOKS
+            if (IN_WII_VC)
+                gamepad_tick(HOST_QUEUE);
+            /* (2: the hook has the registers in place for it) */
+            else if (hook_record[0] == 0x524C484B && hook_record[2] == 1)
+                gamepad_tick_wii();
+#endif
             bt_ds4_tick();
             if (num_held_acl && ++held_acl_out_ticks > HELD_ACL_MAX_TICKS) {
                 held_acl_out_ticks = 0;
@@ -1123,6 +1155,18 @@ asm(".pushsection .veneers, \"ax\", %progbits\n"
     ".popsection\n");
 
 
+/* Once, by way of OH1's queue. (With no timer to be had, the next tick does it) */
+void gamepad_bus_call(u32 us)
+{
+    if (gamepad_timer_id < 0)
+        gamepad_timer_id = os_create_timer(us, 0, orig_msg_queueid, (u32)&gamepad_timer_cookie);
+    else {
+        /* (One that went off is still to be stopped: the kernel refuses it else) */
+        os_stop_timer(gamepad_timer_id);
+        os_restart_timer(gamepad_timer_id, us, 0);
+    }
+}
+
 /* Sleeps (our own queue: cios-lib's timer needs its heap) */
 static void sleep_us(u32 us)
 {
@@ -1200,6 +1244,24 @@ static int write_conf(u8 conf_buffer[static 0x4000])
     os_close(fd);
 
     return ret;
+}
+
+/* The Wii Menu takes the Wii U's list of paired controllers over at each start: without the
+ * fake Wiimotes there it drops them, though they're in SYSCONF, and refuses the GamePad */
+static void patch_wiiu_conf(void)
+{
+    static u8 buf[CONF_WIIU_SIZE + 24] ATTRIBUTE_ALIGN(32);
+    const bdaddr_t fakes[2] = { FAKE_WIIMOTE_BDADDR(0), FAKE_WIIMOTE_BDADDR(1) };
+    int fd = os_open("/shared2/sys/compat/conf.bin", IOS_OPEN_RW), ret;
+
+    if (fd >= 0) {
+        ret = os_read(fd, buf, sizeof(buf));
+        if (conf_wiiu_place_fakes(buf, ret, fakes, 2)) {
+            os_seek(fd, 0, 0);
+            os_write(fd, buf, CONF_WIIU_SIZE);
+        }
+        os_close(fd);
+    }
 }
 
 /* BT.DINF, for patch_conf_bt_dinf() and read_bt_pro_list() (one at a time) */
@@ -1283,6 +1345,9 @@ static void read_bt_pro_list(const u8 *conf_buffer)
             bt_ds4_add_pro(bdaddr.b);
         else if (!pro) {
             bt_ds4_add_stack_device(bdaddr.b);
+            if (i < num && !fake_wiimote_mgr_is_fake(&bdaddr) &&
+                memcmp(dev->name, "Nintendo RVL-CNT-01", 19) == 0)
+                gamepad_lend(bdaddr.b);
             stack++;
         }
     }
@@ -1311,6 +1376,7 @@ static int init(void)
 #endif
     if (ret != CONF_SIZE)
         return IOS_EINVAL;
+    patch_wiiu_conf();
 
     /* Read IR sensor bar position */
     u8 sensor_bar_position_top;

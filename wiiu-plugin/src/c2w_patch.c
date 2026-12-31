@@ -50,6 +50,22 @@ _Static_assert(sizeof(hook_bin) <= HOOK_ROOM && sizeof(vc_bin) + sizeof(hook_bin
 
 _Static_assert(sizeof(struct slots) % 4 == 0 && SLOTS_AT + sizeof(struct slots) <= sizeof(hook_bin), "the layouts aren't there");
 
+/* For the GamePad in plain Wii mode: its bus stays on, as the Wii VC's program leaves it.
+ * File offset, stock instruction, ours (big-endian ARM) */
+static const struct { uint32_t off, from, to; } edits[] = {
+    { 0xDF30, 0xe3c33b13, 0xe3c33901 }, /* 5E4 resets: bic 0x4C00 -> 0x4000 */
+    { 0xDF34, 0xe3c3303f, 0xe3c3303e }, /*             bic 0x3F -> 0x3E */
+    { 0xE000, 0xe3c33ef7, 0xe3c33ee7 }, /* 5E8 clocks: bic 0xF70 -> 0xE70 */
+    { 0xE004, 0xe3c3300f, 0xe3c3300e }, /*             bic 0xF -> 0xE */
+    { 0xE1DC, 0xe3c3302c, 0xe3c33a01 }, /* 5B4 bus access: bic 0x1000 */
+    { 0xE1E0, 0xe383302c, 0xe3c3303c }, /*                 bic 0x3C */
+    { 0xE1E4, 0xe3c33a01, 0xe383300c }, /*                 orr 0x0C */
+    /* 0x664 = 1, as OSv1 sets it (0xE32C there); OSv0 never does, and it can't be
+     * written once Wii mode runs. (r0 is 0x0D800000, r2 is free: loaded anew at 0xE1F4) */
+    { 0xE1E8, 0xe3833a01, 0xe3a02001 }, /* mov r2, #1 */
+    { 0xE1EC, 0xe3c33010, 0xe5802664 }, /* str r2, [r0, #0x664] */
+};
+
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
@@ -94,12 +110,12 @@ void c2w_default_slots(struct slots *slots)
 static uint32_t hook_word(int which, size_t i, const uint32_t own[8], int not_nintendont, const struct slots *slots)
 {
     if (which == C2W_WII_VC && i == VC_NINTENDONT_AT / 4)
-        return not_nintendont != 0;
+        return (uint32_t)not_nintendont;
     if (which == C2W_WII_VC)
         return i < sizeof(vc_bin) / 4 ? vc_bin[i] : with_slots(PAYLOAD_AT / 4 + i - sizeof(vc_bin) / 4, slots);
     if (i >= OWN_AT / 4 && i < OWN_AT / 4 + 8)
         return own[i - OWN_AT / 4];
-    return i == OWN_AT / 4 + 8 ? not_nintendont != 0 : with_slots(i, slots);
+    return i == OWN_AT / 4 + 8 ? (uint32_t)not_nintendont : with_slots(i, slots);
 }
 
 int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const uint8_t *expect_sha1,
@@ -136,6 +152,13 @@ int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const
     for (int i = 0; i < 8; i++)
         if (get32(ph2 + 4 * i))
             return -6;
+    if (which == C2W_WII && !(slots && slots->wii_gamepad_off)) {
+        for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); i++)
+            if (get32(img + edits[i].off) != edits[i].from)
+                return -5;
+        for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); i++)
+            put32(img + edits[i].off, edits[i].to);
+    }
     for (int i = 0; i < 3; i++)
         put32(img + t->calls[i].at, 0xEB000000 | (((t->boot_at + to[i] - t->calls[i].at - 8) >> 2) & 0xFFFFFF)); /* bl */
     for (size_t i = 0; i < words; i++)

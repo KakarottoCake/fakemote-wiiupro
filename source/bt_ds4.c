@@ -24,6 +24,7 @@
 
 #include "bt_ds4.h"
 #include "dbglog.h"
+#include "gamepad.h"
 #include "driver_api.h"
 #include "input_device.h"
 #include "sbc_enc.h"
@@ -412,6 +413,7 @@ static u8 num_retakes;
 static u8 denied[MAX_DENIED][6];
 static u8 num_denied, next_denied;
 static bool pro_enabled = true;
+static bool stands_aside; /* the stack takes the Pro Controllers itself (bt_ds4_stand_aside()) */
 /* The dongle's clock as last read for the test tone (clk_wait: ticks a read
  * has been out, 0 if none), the tone's samples due, the ticks counted in a
  * second of the clock */
@@ -540,14 +542,14 @@ static bool is_pro(const u8 *bdaddr)
 /* Ours: a listed DS4 or a Wii U Pro Controller */
 static bool is_listed(const u8 *bdaddr)
 {
-    return in_list(listed, num_listed, bdaddr) || is_pro(bdaddr);
+    return !stands_aside && (in_list(listed, num_listed, bdaddr) || is_pro(bdaddr));
 }
 
 /* Whether any controller of ours can connect: page scan is kept on, and the
  * controller's ACL buffers are shared out */
 static bool any_listed(void)
 {
-    return num_listed > 0 || num_pro > 0 || pro_enabled;
+    return !stands_aside && (num_listed > 0 || num_pro > 0 || pro_enabled);
 }
 
 static void pro_forget(const u8 *bdaddr)
@@ -567,7 +569,7 @@ static void pro_forget(const u8 *bdaddr)
  * request's class of device, a peripheral's). Taken on trial. */
 static bool pro_take_unlisted(const u8 *bdaddr, const u8 *cod)
 {
-    if (!pro_enabled || (cod[1] & 0x1f) != 0x05)
+    if (!pro_enabled || stands_aside || (cod[1] & 0x1f) != 0x05)
         return false;
     if (in_list(stack_devs, num_stack_devs, bdaddr) || in_list(denied, num_denied, bdaddr))
         return false;
@@ -595,7 +597,7 @@ static bool pro_take_unlisted(const u8 *bdaddr, const u8 *cod)
 
 static void stack_dev_add(const u8 *bdaddr)
 {
-    if (num_stack_devs == BT_STACK_MAX_DEVS || in_list(stack_devs, num_stack_devs, bdaddr))
+    if (stands_aside || num_stack_devs == BT_STACK_MAX_DEVS || in_list(stack_devs, num_stack_devs, bdaddr))
         return;
     memcpy(stack_devs[num_stack_devs++], bdaddr, 6);
 }
@@ -614,7 +616,7 @@ static u8 pro_why_not(const u8 *bdaddr, const u8 *cod)
  * got it: from here on it can be taken on trial, whatever kept it from that */
 static void stack_turned_away(const u8 *bdaddr)
 {
-    if (!pro_enabled || num_retakes == MAX_RETAKES || in_list(stack_devs, num_stack_paired, bdaddr))
+    if (!pro_enabled || stands_aside || num_retakes == MAX_RETAKES || in_list(stack_devs, num_stack_paired, bdaddr))
         return;
     num_retakes++;
     for (int i = num_stack_paired; i < num_stack_devs; i++) {
@@ -1144,7 +1146,7 @@ static void seal_report(u8 *buf, int len)
 
 /* ---- Wii U Pro Controller ---- */
 
-static const egc_device_description_t pro_description = {
+const egc_device_description_t bt_ds4_pro_description = {
     .vendor_id = PRO_VID,
     .product_id = PRO_PID,
     .available_buttons =
@@ -1605,7 +1607,7 @@ static bool pro_add_device(conn_t *conn)
     egc_input_device_t *dev = &conn->device;
 
     memset(dev, 0, sizeof(*dev));
-    dev->desc = &pro_description;
+    dev->desc = &bt_ds4_pro_description;
     dev->connection = EGC_CONNECTION_BT;
     dev->driver = &bt_pro_driver;
     dev->state.gamepad.touch_points[0].x = -1;
@@ -2129,6 +2131,7 @@ void bt_ds4_audio_trials_reset(void)
 
 void bt_ds4_init(void)
 {
+    stands_aside = gamepad_alone();
     num_listed = 0;
     num_pro = num_pro_paired = num_stack_devs = num_stack_paired = 0;
     num_retakes = 0;
@@ -2204,6 +2207,17 @@ bool bt_ds4_pro_address(const egc_input_device_t *device, u8 *bdaddr)
         if (&conns[i].device == device && conns[i].kind == KIND_PRO &&
             in_list(pro_listed, num_pro_paired, conns[i].bdaddr)) {
             memcpy(bdaddr, conns[i].bdaddr, 6);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool bt_ds4_pro_unused(u8 *bdaddr)
+{
+    for (int i = 0; i < num_pro_paired; i++) {
+        if (!conn_by_bdaddr(pro_listed[i])) {
+            memcpy(bdaddr, pro_listed[i], 6);
             return true;
         }
     }
@@ -2326,8 +2340,15 @@ void bt_ds4_stack_acl_forget(void)
     stack_in_ctl = 0;
 }
 
+void bt_ds4_stand_aside(void)
+{
+    stands_aside = true;
+    acl_total = acl_buffers = 0;
+}
+
 void bt_ds4_reset(void)
 {
+    stands_aside = gamepad_alone();
     bt_ds4_stack_acl_forget();
     for (int i = 0; i < BT_DS4_MAX_CONNECTIONS; i++)
         if (conns[i].state != CONN_FREE)

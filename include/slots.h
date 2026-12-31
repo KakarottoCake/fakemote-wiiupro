@@ -69,7 +69,9 @@ _Static_assert(
 struct slots {
     uint32_t magic, version;
     uint8_t start;   /* the one a game starts with: SLOT_... */
-    uint8_t pad[3];
+    uint8_t gamepad_off; /* the Wii VC's own GamePad support instead (gamepad.c) */
+    uint8_t wii_gamepad_off; /* no GamePad in plain Wii mode (gamepad_bus.c) */
+    uint8_t one_mode; /* 1: each game starts with that one; 0: with its own, once switched (game_modes.c) */
     struct slot slot[SLOT_COUNT];
 };
 extern struct slots slots;

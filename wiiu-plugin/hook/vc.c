@@ -9,8 +9,8 @@
  *  - the kernel's way to start itself again (Metroid Prime Trilogy does, for each of its
  *    games): "again" in vc.S puts ProMote's part back
  * Known: svn r570 and r590, whose OH1s differ; found by what they do, not by address.
- * An inject made for Nintendont is left alone, unless set otherwise: it knows the Pro
- * Controller itself (hook.c), but not with ProMote in between.
+ * An inject made for Nintendont knows the Pro Controller itself (hook.c): there ProMote is
+ * for the GamePad only, or not at all, as set.
  * All is checked first: an image that isn't as expected starts as it is.
  *
  * Code independent of its address; MMU and caches are off. */
@@ -30,7 +30,7 @@ struct payload {
     u32 text_at, text_len, data_at, data_len, data_mem;
     u32 recv, reply;
     u32 record;
-    u32 host;
+    u32 host; /* and the word behind it, 1: only the GamePad's */
     u32 note[10];
     u32 body[];
 };
@@ -103,13 +103,14 @@ static u32 *pool_mapping(u32 *elf, const struct ph *ph, u32 n, u32 *at)
 
 void add_promote(u32 *image, const struct payload *p)
 {
-    u32 *elf, *pool, *mapping, *text, *recv, *reply, *note, *to, n, i, m, words, end, len, at, last, rest, queue = 0, mapping_at = 0;
+    u32 *elf, *pool, *mapping, *text, *recv, *reply, *note, *to, n, i, m, words, end, len, at, last, rest, queue = 0, mapping_at = 0, nintendont;
     struct ph *ph, *kern = 0, *oh1 = 0, *bss = 0, *backup = 0;
 
     if (image[0] != 0x10 || image[1] > 0x1000 || (image[1] & 3) || image[2] > LIMIT)
         return;
     elf = (u32 *)((u8 *)image + image[0] + image[1]);
-    if (not_nintendont && for_nintendont(elf, image[2] & ~3u))
+    nintendont = not_nintendont && for_nintendont(elf, image[2] & ~3u);
+    if (nintendont && not_nintendont != 2)
         return;
     n = elf[11] >> 16;
     if (elf[0] != 0x7F454C46 || elf[7] != 0x34 || n < 4 || n > 100)
@@ -175,6 +176,7 @@ void add_promote(u32 *image, const struct payload *p)
     for (i = 0; i < (p->text_len + p->data_len) / 4; i++)
         to[i] = p->body[i];
     to[(p->text_len + p->host - p->data_at) / 4] = queue;
+    to[(p->text_len + p->host - p->data_at) / 4 + 1] = nintendont;
     /* The new list of modules, behind the image */
     to = elf + (end + 32 * (n + 3)) / 4;
     to[0] = 0;

@@ -110,7 +110,9 @@ void bt_ds4_stack_link_gone(u16 h) { links_gone += h == 0x0042; }
 static int save_requests;
 void bt_ds4_request_save(void) { save_requests++; }
 u64 current_title_id(void) { return title_now; }
+static int asides;
 void bt_ds4_reset(void) {}
+void bt_ds4_stand_aside(void) { asides++; }
 static int stack_flushes;
 void bt_ds4_platform_flush_stack_queues(void) { stack_flushes++; }
 
@@ -416,6 +418,51 @@ int main(void)
     CHECK(h != 0xFFFF && !cmd(HCI_CMD_DISCONNECT, &dc, sizeof(dc), NULL) && !devs[0].w && !turned_off, "hung up on: the real controller stays on");
     ev_rd = n_ev;
     CHECK(offered(&pro), "its own address next");
+    printf("the GamePad with a paired Wii Remote's address\n");
+    reset();
+    present[1] = false;
+    if (devs[1].w)
+        fake_wiimote_disconnect(devs[1].w);
+    CHECK(fake_wiimote_mgr_is_fake(&f0) && fake_wiimote_mgr_is_fake(&f1) && !fake_wiimote_mgr_is_fake(&pro), "which addresses are made up");
+    CHECK(reject(&f0, 0x0E) && offered(&pro) && accept(&pro) != 0xFFFF, "one is in");
+    devs[1].own = true;
+    devs[1].addr = pro; /* the same one, borrowed by the other */
+    present[1] = true;
+    CHECK(offered(&f1), "an address in use isn't offered twice");
+    fake_wiimote_disconnect(devs[1].w);
+    present[1] = false;
+    {
+        hci_con_req_ep rq = { .bdaddr = pro2, .link_type = 1 };
+        controller_event(HCI_EVENT_CON_REQ, &rq, sizeof(rq));
+        CHECK(devs[0].w, "another real controller connects: nothing changes");
+        rq.bdaddr = pro;
+        present[0] = false;
+        controller_event(HCI_EVENT_CON_REQ, &rq, sizeof(rq));
+        CHECK(!devs[0].w, "the real one with that address: the borrower hangs up");
+    }
+    printf("RiftWii's driver for GameCube games\n");
+    {
+        hci_read_stored_link_key_cp all = { .read_all = 1 };
+        hci_write_scan_enable_cp scan = { .scan_enable = 2 };
+        cmd(HCI_CMD_RESET, NULL, 0, NULL);
+        cmd(HCI_CMD_READ_BUFFER_SIZE, NULL, 0, NULL);
+        ev_rd = n_ev;
+        CHECK(cmd(HCI_CMD_READ_STORED_LINK_KEY, &all, sizeof(all), NULL) && next_event(HCI_EVENT_RETURN_LINK_KEYS) && !asides, "another stack: our keys are in the list");
+        cmd(HCI_CMD_RESET, NULL, 0, NULL);
+        ev_rd = n_ev;
+        CHECK(cmd(HCI_CMD_READ_STORED_LINK_KEY, &all, sizeof(all), NULL) && !next_event(HCI_EVENT_RETURN_LINK_KEYS) && asides == 1, "keys right after the reset: only the real ones");
+        cmd(HCI_CMD_WRITE_SCAN_ENABLE, &scan, 1, NULL);
+        present[0] = present[1] = true;
+        ev_rd = n_ev;
+        ticks(3000);
+        CHECK(!next_event(HCI_EVENT_CON_REQ) && !devs[0].w && !devs[1].w, "no fake Wii Remote connects");
+        cmd(HCI_CMD_RESET, NULL, 0, NULL);
+        cmd(HCI_CMD_READ_BUFFER_SIZE, NULL, 0, NULL);
+        cmd(HCI_CMD_WRITE_SCAN_ENABLE, &scan, 1, NULL);
+        ev_rd = n_ev;
+        ticks(3000);
+        CHECK(next_event(HCI_EVENT_CON_REQ) != NULL && asides == 1, "another stack after it: they do again");
+    }
     (void)d; (void)controller_event; (void)be16; (void)next_data; (void)count_events; (void)open_channel;
     printf("%s: %d failure(s)\n", fails ? "FAILED" : "PASSED", fails);
     return fails != 0;
