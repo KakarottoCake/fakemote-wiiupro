@@ -4,6 +4,7 @@
 #include "button_map.h"
 #include "egc.h"
 #include "fake_wiimote.h"
+#include "slots.h"
 #include "types.h"
 #include "utils.h"
 #include "wiimote.h"
@@ -39,7 +40,8 @@
  * With a Nunchuk or none: A and B are the buttons of those names, ZR a second
  * B, Y is 1 and X is 2, L is C and ZL is Z. Sideways: the D-pad and the left
  * stick are the Wiimote's D-pad turned, A (with X) is 2 and B (with Y) 1, L is A,
- * and ZL (with ZR) B. */
+ * and ZL (with ZR) B.
+ * And with A, B, X or Y, four more. All as the user set them (slots.h) */
 /* Indices into ir_emu_modes[] */
 #define IR_IDX_RELATIVE 1
 #define IR_IDX_ABSOLUTE 2
@@ -53,6 +55,9 @@
  * or on end with the stick pushed all the way */
 #define TILT_DEAD_ZONE  4096
 #define LAYOUT_BUZZ     40
+/* A, B, X and Y choose one only once the click is held this long: a stick clicked in the
+ * heat of a game isn't to change the layout with the next jump */
+#define SLOT_HOLD       30
 /* The pointer's middle moved by hand: held, it goes on after 0.4 s, ten steps
  * a second */
 #define TRIM_DELAY      80
@@ -152,8 +157,6 @@ static struct input_device_t {
     u16 shake_ticks, shake_phase;
     /* The same for the Nunchuk's */
     u16 nunchuk_shake_ticks;
-    /* A Wiimote held sideways (no extension) */
-    bool sideways;
     bool layout_combo_held;
     /* The right stick's click toggles it: no pointer (off the screen) */
     bool pointer_hidden, pointer_combo_held, pointer_combo_used;
@@ -161,6 +164,13 @@ static struct input_device_t {
     u32 shoulders_held, trim_held;
     s8 trim_step;
     u8 trim_ticks;
+    /* The layout of a controller without a motion sensor: its number + 1 (others: 0) */
+    u8 slot;
+    u8 slots_used; /* those with their pointer's middle in slot_trim */
+    s16 slot_trim[SLOT_COUNT];
+    u8 click_ticks;  /* the right stick's click, held so long */
+    u32 slot_seen;   /* A, B, X, Y and the D-pad: those down */
+    u32 slot_held;   /* the one that chose it, till it's let go: not for the game */
     /* Its starting layout has been set (see input_device_resume()) */
     bool layout_chosen;
     /* Ticks left being discoverable (see SYNC_WINDOW) */
@@ -169,6 +179,143 @@ static struct input_device_t {
     /* The title the extension was last chosen for (see default_extension()) */
     u64 ext_title;
 } input_devices[MAX_INPUT_DEVS];
+
+static const struct {
+    u8 button, leds; /* (LEDs: A to Y all but one) */
+} slot_keys[SLOT_COUNT] = {
+    [SLOT_A] = { EGC_GAMEPAD_BUTTON_EAST, 0xE },       [SLOT_B] = { EGC_GAMEPAD_BUTTON_SOUTH, 0xD },
+    [SLOT_X] = { EGC_GAMEPAD_BUTTON_NORTH, 0xB },      [SLOT_Y] = { EGC_GAMEPAD_BUTTON_WEST, 0x7 },
+    [SLOT_UP] = { EGC_GAMEPAD_BUTTON_DPAD_UP, 0x6 },   [SLOT_DOWN] = { EGC_GAMEPAD_BUTTON_DPAD_DOWN, 0x9 },
+    [SLOT_LEFT] = { EGC_GAMEPAD_BUTTON_DPAD_LEFT, 0x3 }, [SLOT_RIGHT] = { EGC_GAMEPAD_BUTTON_DPAD_RIGHT, 0xC },
+};
+
+/* A layout. The extension is still to be set on the fake Wiimote */
+static void choose_slot(input_device_t *input_device, int i)
+{
+    const struct slot *slot;
+
+    if (i < 0 || i >= SLOT_COUNT)
+        i = SLOT_RIGHT;
+    slot = &slots.slot[i];
+    /* (The pointer's middle, moved by hand, is each layout's own) */
+    if (input_device->slot)
+        input_device->slot_trim[input_device->slot - 1] = input_device->ir_emu_state.trim_y;
+    if (input_device->slots_used & BIT(i)) {
+        input_device->ir_emu_state.trim_y = input_device->slot_trim[i];
+    } else {
+        input_device->ir_emu_state.trim_y = 0;
+        bm_ir_trim_y(&input_device->ir_emu_state, slot->height);
+    }
+    input_device->slots_used |= BIT(i);
+    bm_ir_emulation_state_reset(&input_device->ir_emu_state);
+    input_device->slot = i + 1;
+    input_device->extension = slot->attached == ATTACHED_NUNCHUK   ? WIIMOTE_EXT_NUNCHUK
+                              : slot->attached == ATTACHED_NOTHING ? WIIMOTE_EXT_NONE
+                                                                   : WIIMOTE_EXT_CLASSIC;
+    input_device->pointer_hidden = slot->pointer_hidden;
+    input_device->ir_emu_mode_idx = slot->pointer_stays ? IR_IDX_RELATIVE : IR_IDX_ABSOLUTE;
+}
+
+/* What the layout makes of the buttons and sticks: the buttons that input_mappings gives
+ * what is asked for, the sticks (axes), and the shakes. Returns whether the right stick
+ * tilts, and how */
+enum { NO_TILT, TILT, TILT_SIDE };
+static int map_slot(input_device_t *input_device, u32 *buttons, s16 *axes)
+{
+    static const u8 keys[KEY_LS_UP] = {
+        [KEY_A] = EGC_GAMEPAD_BUTTON_EAST,          [KEY_B] = EGC_GAMEPAD_BUTTON_SOUTH,
+        [KEY_X] = EGC_GAMEPAD_BUTTON_NORTH,         [KEY_Y] = EGC_GAMEPAD_BUTTON_WEST,
+        [KEY_L] = EGC_GAMEPAD_BUTTON_LEFT_SHOULDER, [KEY_R] = EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        [KEY_ZL] = EGC_GAMEPAD_BUTTON_LEFT_PADDLE1, [KEY_ZR] = EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1,
+        [KEY_PLUS] = EGC_GAMEPAD_BUTTON_START,      [KEY_MINUS] = EGC_GAMEPAD_BUTTON_BACK,
+        [KEY_LSTICK] = EGC_GAMEPAD_BUTTON_LEFT_STICK,
+        [KEY_UP] = EGC_GAMEPAD_BUTTON_DPAD_UP,      [KEY_DOWN] = EGC_GAMEPAD_BUTTON_DPAD_DOWN,
+        [KEY_LEFT] = EGC_GAMEPAD_BUTTON_DPAD_LEFT,  [KEY_RIGHT] = EGC_GAMEPAD_BUTTON_DPAD_RIGHT,
+    };
+    static const u8 remote[DO_SHAKE] = {
+        [DO_A] = EGC_GAMEPAD_BUTTON_SOUTH,        [DO_B] = EGC_GAMEPAD_BUTTON_EAST,
+        [DO_1] = EGC_GAMEPAD_BUTTON_NORTH,        [DO_2] = EGC_GAMEPAD_BUTTON_WEST,
+        [DO_PLUS] = EGC_GAMEPAD_BUTTON_START,     [DO_MINUS] = EGC_GAMEPAD_BUTTON_BACK,
+        [DO_UP] = EGC_GAMEPAD_BUTTON_DPAD_UP,     [DO_DOWN] = EGC_GAMEPAD_BUTTON_DPAD_DOWN,
+        [DO_LEFT] = EGC_GAMEPAD_BUTTON_DPAD_LEFT, [DO_RIGHT] = EGC_GAMEPAD_BUTTON_DPAD_RIGHT,
+        [DO_C] = EGC_GAMEPAD_BUTTON_LEFT_SHOULDER, [DO_Z] = EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+    };
+    static const u8 classic[DO_CLASSIC_LS_UP] = {
+        [DO_CLASSIC_A] = EGC_GAMEPAD_BUTTON_EAST,        [DO_CLASSIC_B] = EGC_GAMEPAD_BUTTON_SOUTH,
+        [DO_CLASSIC_X] = EGC_GAMEPAD_BUTTON_NORTH,       [DO_CLASSIC_Y] = EGC_GAMEPAD_BUTTON_WEST,
+        [DO_CLASSIC_PLUS] = EGC_GAMEPAD_BUTTON_START,    [DO_CLASSIC_MINUS] = EGC_GAMEPAD_BUTTON_BACK,
+        [DO_CLASSIC_UP] = EGC_GAMEPAD_BUTTON_DPAD_UP,    [DO_CLASSIC_DOWN] = EGC_GAMEPAD_BUTTON_DPAD_DOWN,
+        [DO_CLASSIC_LEFT] = EGC_GAMEPAD_BUTTON_DPAD_LEFT, [DO_CLASSIC_RIGHT] = EGC_GAMEPAD_BUTTON_DPAD_RIGHT,
+        [DO_CLASSIC_L] = EGC_GAMEPAD_BUTTON_LEFT_SHOULDER, [DO_CLASSIC_R] = EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        [DO_CLASSIC_ZL] = EGC_GAMEPAD_BUTTON_LEFT_PADDLE1, [DO_CLASSIC_ZR] = EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1,
+    };
+    /* The sticks' axes, up, down, left and right; left stick first */
+    static const u8 axis[8] = {
+        EGC_GAMEPAD_AXIS_LEFTY,  EGC_GAMEPAD_AXIS_LEFTY,  EGC_GAMEPAD_AXIS_LEFTX,  EGC_GAMEPAD_AXIS_LEFTX,
+        EGC_GAMEPAD_AXIS_RIGHTY, EGC_GAMEPAD_AXIS_RIGHTY, EGC_GAMEPAD_AXIS_RIGHTX, EGC_GAMEPAD_AXIS_RIGHTX,
+    };
+#define IS_MINUS(i) (((i) ^ (i) >> 1) & 1) /* (down and left) */
+    const struct slot *slot = &slots.slot[input_device->slot - 1];
+    const bool is_classic = input_device->extension == WIIMOTE_EXT_CLASSIC;
+    const u8 *does = slot->buttons[is_classic                                       ? ATTACHED_CLASSIC
+                                   : input_device->extension == WIIMOTE_EXT_NONE ? ATTACHED_NOTHING
+                                                                                  : ATTACHED_NUNCHUK];
+    const int sticks = is_classic ? DO_CLASSIC_LS_UP : DO_STICK_UP;
+    u32 out = *buttons & BIT(EGC_GAMEPAD_BUTTON_GUIDE);
+    int much[KEY_COUNT], to[8] = { 0 }, tilt = NO_TILT;
+    const bool stick_moved = axes[EGC_GAMEPAD_AXIS_RIGHTX] > TILT_DEAD_ZONE ||
+                             axes[EGC_GAMEPAD_AXIS_RIGHTX] < -TILT_DEAD_ZONE ||
+                             axes[EGC_GAMEPAD_AXIS_RIGHTY] > TILT_DEAD_ZONE ||
+                             axes[EGC_GAMEPAD_AXIS_RIGHTY] < -TILT_DEAD_ZONE;
+
+    for (int k = 0; k < KEY_COUNT; k++) {
+        const u8 what = does[k];
+
+        if (k < KEY_LS_UP)
+            much[k] = (*buttons & BIT(keys[k])) ? 32767 : 0;
+        else
+            much[k] = IS_MINUS(k - KEY_LS_UP) ? -axes[axis[k - KEY_LS_UP]] : axes[axis[k - KEY_LS_UP]];
+        if (!is_classic && k < KEY_RS_UP && much[k] > STICK_AS_DPAD && stick_moved) {
+            if (what == DO_TILT || what == DO_SHAKE_TILT)
+                tilt = TILT;
+            else if (what == DO_TILT_SIDE || what == DO_SHAKE_TILT_SIDE)
+                tilt = TILT_SIDE;
+        }
+    }
+    /* (The right stick does nothing else while it tilts) */
+    for (int k = 0; k < (tilt ? KEY_RS_UP : KEY_COUNT); k++) {
+        const u8 what = does[k];
+
+        if (much[k] <= 0)
+            continue;
+        if (what >= sticks && what < sticks + 8) {
+            to[what - sticks] += much[k];
+            continue;
+        }
+        if (much[k] <= STICK_AS_DPAD || !what)
+            continue;
+        if (is_classic) {
+            if (what < DO_CLASSIC_LS_UP)
+                out |= BIT(classic[what]);
+        } else if (what < DO_SHAKE) {
+            out |= BIT(remote[what]);
+        } else if (what == DO_SHAKE_NUNCHUK) {
+            input_device->nunchuk_shake_ticks =
+                MAX2(input_device->nunchuk_shake_ticks, SHAKE_MIN_TICKS);
+        } else if (what == DO_SHAKE || what == DO_SHAKE_TILT || what == DO_SHAKE_TILT_SIDE) {
+            input_device->shake_ticks = MAX2(input_device->shake_ticks, SHAKE_MIN_TICKS);
+        }
+    }
+    if (tilt)
+        input_device->shake_ticks = 0;
+    *buttons = out;
+    for (int i = 0; i < 8; i += 2) {
+        const int plus = IS_MINUS(i) ? i + 1 : i, sum = to[plus] - to[plus ^ 1];
+
+        axes[axis[i]] = sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum;
+    }
+    return tilt;
+}
 
 /* The extension cycle (L2 + R2 + L3 + R3): Nunchuk, none, Classic Controller */
 static u8 next_extension(u8 ext)
@@ -386,13 +533,18 @@ bool input_device_add(egc_input_device_t *device)
             input_devices[i].save_feedback_ticks = 0;
             input_devices[i].shake_ticks = input_devices[i].shake_phase = 0;
             input_devices[i].nunchuk_shake_ticks = 0;
-            input_devices[i].sideways = false;
             input_devices[i].layout_chosen = false;
             input_devices[i].layout_combo_held = false;
             input_devices[i].pointer_hidden = input_devices[i].pointer_combo_held = false;
             input_devices[i].pointer_combo_used = false;
             input_devices[i].shoulders_held = input_devices[i].trim_held = 0;
             input_devices[i].trim_ticks = 0;
+            if (input_devices[i].slot)
+                input_devices[i].slot_trim[input_devices[i].slot - 1] = input_devices[i].ir_emu_state.trim_y;
+            input_devices[i].slot = 0;
+            input_devices[i].ir_emu_state.trim_y = 0;
+            input_devices[i].click_ticks = 0;
+            input_devices[i].slot_held = input_devices[i].slot_seen = 0;
 
             if (has_button(device, EGC_GAMEPAD_BUTTON_LEFT_STICK) &&
                 has_button(device, EGC_GAMEPAD_BUTTON_RIGHT_STICK) &&
@@ -499,6 +651,10 @@ void input_devices_tick(void)
 
         check_save_combo(input_device);
 
+        if (!(input_device->device->state.gamepad.buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)))
+            input_device->click_ticks = 0;
+        else if (input_device->click_ticks < SLOT_HOLD)
+            input_device->click_ticks++;
         input_device->shake_phase++;
         if (input_device->shake_ticks)
             input_device->shake_ticks--;
@@ -510,7 +666,7 @@ void input_devices_tick(void)
                 !(buttons & input_device->trim_held)) {
                 input_device->trim_ticks = 0;
             } else if (--input_device->trim_ticks == 0) {
-                bm_ir_trim_y(input_device->trim_step);
+                bm_ir_trim_y(&input_device->ir_emu_state, input_device->trim_step);
                 input_device->trim_ticks = TRIM_REPEAT;
             }
         }
@@ -590,16 +746,17 @@ int input_device_resume(input_device_t *input_device)
     /* Connected with its extension already attached, as a Wiimote with one plugged in
      * would be: the title's default when the title has changed, else as last switched */
     u64 title = current_title_id();
-    if (title && title != input_device->ext_title) {
+    const bool new_title = title && title != input_device->ext_title;
+    if (new_title) {
         input_device->ext_title = title;
         input_device->extension = default_extension(title);
     }
-    /* A controller without a motion sensor is shaped like a Classic Controller,
-     * and starts as one whatever the title (with no pointer) */
-    if (input_device->device->desc->num_accelerometers == 0 && !input_device->layout_chosen) {
+    /* A controller without a motion sensor starts with the layout that's set for it
+     * (as it comes: a Classic Controller, which it's shaped like, with no pointer) */
+    if (input_device->device->desc->num_accelerometers == 0 &&
+        (new_title || !input_device->layout_chosen)) {
         input_device->layout_chosen = true;
-        input_device->extension = WIIMOTE_EXT_CLASSIC;
-        input_device->pointer_hidden = true;
+        choose_slot(input_device, slots.start);
     }
     fake_wiimote_t *wiimote = input_device->assigned_wiimote;
     int ret;
@@ -655,7 +812,9 @@ bool input_device_report_input(input_device_t *input_device)
     /* R held and the right stick moved: it tilts the fake Wiimote instead of
      * pointing with it (and R doesn't shake) */
     s16 tilt_x = 0, tilt_y = 0;
-    bool tilting = false;
+    int tilting = NO_TILT;
+    /* The sticks, as the layout has them */
+    s16 axes[EGC_GAMEPAD_AXIS_COUNT];
     union wiimote_extension_data_t extension_data;
     struct ir_dot_t ir_dots[IR_MAX_DOTS];
     enum bm_ir_emulation_mode_e ir_emu_mode;
@@ -688,6 +847,8 @@ bool input_device_report_input(input_device_t *input_device)
         bm_ir_emulation_state_reset(&input_device->ir_emu_state);
     }
 
+    memcpy(axes, input->gamepad.axes, sizeof(axes));
+
     /* The buttons of a combo held to switch modes aren't pressed for the game
      * (L3 would press HOME too, for as long as they're held) */
     if (input_device->switch_mapping_combo &&
@@ -703,9 +864,10 @@ bool input_device_report_input(input_device_t *input_device)
 
     /* A controller without a motion sensor (see SHAKE_MIN_TICKS above) */
     if (plain) {
+        if (!input_device->slot) /* (not resumed: never seen) */
+            choose_slot(input_device, slots.start);
         const u32 dpad = BIT(EGC_GAMEPAD_BUTTON_DPAD_UP) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN) |
                          BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT) | BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT);
-        const u32 a_b = BIT(EGC_GAMEPAD_BUTTON_SOUTH) | BIT(EGC_GAMEPAD_BUTTON_EAST);
 
         /* The right stick's click held, and a press of L or ZL, R or ZR: the
          * pointer's middle a step up, down, with a buzz, and on while they're held
@@ -722,7 +884,7 @@ bool input_device_report_input(input_device_t *input_device)
                 !input_device->pointer_hidden) {
                 input_device->trim_step = (pressed & raise) ? -1 : 1;
                 input_device->trim_ticks = TRIM_DELAY;
-                bm_ir_trim_y(input_device->trim_step);
+                bm_ir_trim_y(&input_device->ir_emu_state, input_device->trim_step);
                 input_device->trim_held = pressed;
                 input_device->pointer_combo_used = true;
                 input_device_set_rumble(input_device, true);
@@ -730,45 +892,53 @@ bool input_device_report_input(input_device_t *input_device)
             }
             buttons &= ~input_device->trim_held;
         }
-        /* The right stick's click and the D-pad: the layout (no game uses
-         * the two together; R and the D-pad some do) */
-        if ((buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) && (buttons & dpad)) {
-            if (!input_device->layout_combo_held) {
-                u8 ext = WIIMOTE_EXT_NUNCHUK, leds;
+        /* The right stick's click and the D-pad: the layout, at once (no game uses the
+         * two together; R and the D-pad some do). With A, B, X or Y: see SLOT_HOLD */
+        input_device->slot_held &= buttons;
+        {
+            const bool click = (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK)) != 0;
+            int chosen = -1;
 
-                input_device->layout_combo_held = true;
-                input_device->pointer_combo_used = true;
-                input_device->sideways = false;
-                /* (No pointer with the Classic Controller, unless asked for) */
-                input_device->pointer_hidden = false;
-                if (buttons & BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT)) {
-                    ext = WIIMOTE_EXT_NONE;
-                    input_device->sideways = true;
-                    leds = 0x3;
-                } else if (buttons & BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT)) {
-                    ext = WIIMOTE_EXT_CLASSIC;
-                    input_device->pointer_hidden = true;
-                    leds = 0xC;
+            for (int i = 0; i < SLOT_COUNT; i++) {
+                const u32 button = BIT(slot_keys[i].button);
+                const bool first = !(input_device->slot_seen & button);
+
+                if (!(buttons & button)) {
+                    input_device->slot_seen &= ~button;
+                } else if (button & dpad) {
+                    /* (Left and right before up and down) */
+                    if (click && !input_device->layout_combo_held)
+                        chosen = i;
                 } else {
-                    bool up = (buttons & BIT(EGC_GAMEPAD_BUTTON_DPAD_UP)) != 0;
-                    input_device->ir_emu_mode_idx = up ? IR_IDX_ABSOLUTE : IR_IDX_RELATIVE;
-                    bm_ir_emulation_state_reset(&input_device->ir_emu_state);
-                    leds = up ? 0x6 : 0x9;
+                    input_device->slot_seen |= button;
+                    if (first && click && input_device->click_ticks >= SLOT_HOLD)
+                        chosen = i;
                 }
+            }
+            if (!(buttons & dpad))
+                input_device->layout_combo_held = false;
+            else if (click)
+                input_device->layout_combo_held = true;
+            if (chosen >= 0) {
+                const u8 ext = input_device->extension;
+
+                choose_slot(input_device, chosen);
+                if (!(BIT(slot_keys[chosen].button) & dpad))
+                    input_device->slot_held |= BIT(slot_keys[chosen].button);
+                input_device->pointer_combo_used = true;
                 /* (In the log: which, and the buttons down then) */
-                dbglog(DL_PRO, leds, 8, buttons);
-                input_device_set_leds(input_device, leds);
+                dbglog(DL_PRO, slot_keys[chosen].leds, 8, buttons);
+                input_device_set_leds(input_device, slot_keys[chosen].leds);
                 input_device_set_rumble(input_device, true);
                 input_device->save_feedback_ticks = LAYOUT_FEEDBACK;
                 if (ext != input_device->extension) {
-                    input_device->extension = ext;
-                    fake_wiimote_set_extension(wiimote, ext);
+                    fake_wiimote_set_extension(wiimote, input_device->extension);
                     return false;
                 }
             }
-            buttons &= ~dpad;
-        } else if (!(buttons & dpad)) {
-            input_device->layout_combo_held = false;
+            if (click)
+                buttons &= ~dpad;
+            buttons &= ~input_device->slot_held;
         }
 
         /* The right stick's click alone: the pointer hidden, or back (a buzz).
@@ -788,67 +958,9 @@ bool input_device_report_input(input_device_t *input_device)
             input_device->pointer_combo_held = held;
         }
 
-        if (input_device->extension != WIIMOTE_EXT_CLASSIC) {
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER)) {
-                tilt_x = input->gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTX];
-                tilt_y = input->gamepad.axes[EGC_GAMEPAD_AXIS_RIGHTY];
-                tilting = tilt_x > TILT_DEAD_ZONE || tilt_x < -TILT_DEAD_ZONE ||
-                          tilt_y > TILT_DEAD_ZONE || tilt_y < -TILT_DEAD_ZONE;
-            }
-            if (tilting)
-                input_device->shake_ticks = 0;
-            else if (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER))
-                input_device->shake_ticks = MAX2(input_device->shake_ticks, SHAKE_MIN_TICKS);
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK))
-                input_device->nunchuk_shake_ticks =
-                    MAX2(input_device->nunchuk_shake_ticks, SHAKE_MIN_TICKS);
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1))
-                wiimote_buttons |= WIIMOTE_BUTTON_B;
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_WEST))
-                wiimote_buttons |= WIIMOTE_BUTTON_ONE;
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_NORTH))
-                wiimote_buttons |= WIIMOTE_BUTTON_TWO;
-            buttons &= ~(BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER) | BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) |
-                         BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK) | BIT(EGC_GAMEPAD_BUTTON_WEST) |
-                         BIT(EGC_GAMEPAD_BUTTON_NORTH));
-            /* (The Nunchuk's Z is the table's R) */
-            if (buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_PADDLE1))
-                buttons |= BIT(EGC_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-            /* A and B by their names, not their places: this controller's A is
-             * the one on the right */
-            if ((buttons & a_b) && (buttons & a_b) != a_b)
-                buttons ^= a_b;
-            if (input_device->sideways) {
-                u32 held = buttons & dpad;
-                s16 x = input->gamepad.axes[EGC_GAMEPAD_AXIS_LEFTX];
-                s16 y = input->gamepad.axes[EGC_GAMEPAD_AXIS_LEFTY];
-
-                /* B is 1 and A is 2 (the table's EAST and SOUTH now), as they
-                 * lie on a Wiimote held sideways: 2 the one further right. ZL
-                 * the trigger */
-                if (buttons & BIT(EGC_GAMEPAD_BUTTON_EAST))
-                    wiimote_buttons |= WIIMOTE_BUTTON_ONE;
-                if (buttons & BIT(EGC_GAMEPAD_BUTTON_SOUTH))
-                    wiimote_buttons |= WIIMOTE_BUTTON_TWO;
-                if (buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_PADDLE1))
-                    wiimote_buttons |= WIIMOTE_BUTTON_B;
-                if (buttons & BIT(EGC_GAMEPAD_BUTTON_LEFT_SHOULDER))
-                    wiimote_buttons |= WIIMOTE_BUTTON_A;
-                buttons &= ~(a_b | dpad);
-                /* Its D-pad under the left thumb: up is the Wiimote's right */
-                if ((held & BIT(EGC_GAMEPAD_BUTTON_DPAD_UP)) || y > STICK_AS_DPAD)
-                    wiimote_buttons |= WIIMOTE_BUTTON_RIGHT;
-                if ((held & BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN)) || y < -STICK_AS_DPAD)
-                    wiimote_buttons |= WIIMOTE_BUTTON_LEFT;
-                if ((held & BIT(EGC_GAMEPAD_BUTTON_DPAD_LEFT)) || x < -STICK_AS_DPAD)
-                    wiimote_buttons |= WIIMOTE_BUTTON_UP;
-                if ((held & BIT(EGC_GAMEPAD_BUTTON_DPAD_RIGHT)) || x > STICK_AS_DPAD)
-                    wiimote_buttons |= WIIMOTE_BUTTON_DOWN;
-            }
-        } else {
-            /* (Not HOME: it has one) */
-            buttons &= ~BIT(EGC_GAMEPAD_BUTTON_LEFT_STICK);
-        }
+        tilt_x = axes[EGC_GAMEPAD_AXIS_RIGHTX];
+        tilt_y = axes[EGC_GAMEPAD_AXIS_RIGHTY];
+        tilting = map_slot(input_device, &buttons, axes);
     }
 
     if (input_device->extension != WIIMOTE_EXT_CLASSIC) {
@@ -869,7 +981,7 @@ bool input_device_report_input(input_device_t *input_device)
              * the right dips its right-hand end */
             s32 g = EGC_ACCELEROMETER_RES_PER_G;
             s32 a = tilt_x * g / 32768, b = tilt_y * g / 32768, rest, z = 0;
-            if (input_device->sideways) {
+            if (tilting == TILT_SIDE) {
                 s32 t = a;
                 a = b;
                 b = t;
@@ -904,10 +1016,16 @@ bool input_device_report_input(input_device_t *input_device)
             bm_map_ir_direct(input->gamepad.touch_points[0].x, input->gamepad.touch_points[0].y,
                              ir_dots);
         } else {
-            /* (The pointer keeps still while the stick tilts) */
-            static const s16 still[EGC_GAMEPAD_AXIS_COUNT];
+            struct bm_ir_aim_t aim = { SLOT_SPEED_NORMAL, 100, 100 };
+
+            if (input_device->slot) {
+                const struct slot *slot = &slots.slot[input_device->slot - 1];
+
+                aim = (struct bm_ir_aim_t){ slot->speed, slot->reach_x, slot->reach_y };
+            }
             bm_map_ir_analog_axis(ir_emu_mode, &input_device->ir_emu_state, EGC_GAMEPAD_AXIS_COUNT,
-                                  tilting ? still : input->gamepad.axes, ir_analog_axis_map,
+                                  axes, ir_analog_axis_map,
+                                  aim,
                                   ir_dots);
         }
         /* Only if we know which way the axes point */
@@ -921,14 +1039,14 @@ bool input_device_report_input(input_device_t *input_device)
         fake_wiimote_report_input(wiimote, wiimote_buttons);
     } else if (input_device->extension == WIIMOTE_EXT_NUNCHUK) {
         bm_map_nunchuk(EGC_GAMEPAD_BUTTON_COUNT, buttons, EGC_GAMEPAD_AXIS_COUNT,
-                       input->gamepad.axes, nunchuk_acc[0], nunchuk_acc[1], nunchuk_acc[2],
+                       axes, nunchuk_acc[0], nunchuk_acc[1], nunchuk_acc[2],
                        input_mappings.nunchuk_button_map,
                        input_mappings.nunchuk_analog_axis_map, &extension_data.nunchuk);
         fake_wiimote_report_input_ext(wiimote, wiimote_buttons, &extension_data,
                                       sizeof(extension_data.nunchuk));
     } else if (input_device->extension == WIIMOTE_EXT_CLASSIC) {
         bm_map_classic(EGC_GAMEPAD_BUTTON_COUNT, buttons, EGC_GAMEPAD_AXIS_COUNT,
-                       input->gamepad.axes, input_mappings.classic_button_map,
+                       axes, input_mappings.classic_button_map,
                        input_mappings.classic_analog_axis_map, &extension_data.classic);
         fake_wiimote_report_input_ext(wiimote, wiimote_buttons, &extension_data,
                                       sizeof(extension_data.classic));

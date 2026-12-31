@@ -48,6 +48,8 @@ static const uint32_t to[3] = { BOOT_A, BOOT_B, BOOT_C };
 _Static_assert(sizeof(boot_bin) <= BOOT_ROOM && sizeof(vcboot_bin) == sizeof(boot_bin), "no room for the boot piece");
 _Static_assert(sizeof(hook_bin) <= HOOK_ROOM && sizeof(vc_bin) + sizeof(hook_bin) - PAYLOAD_AT <= HOOK_ROOM, "no room for the hook");
 
+_Static_assert(sizeof(struct slots) % 4 == 0 && SLOTS_AT + sizeof(struct slots) <= sizeof(hook_bin), "the layouts aren't there");
+
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
@@ -74,20 +76,34 @@ static int crypt_body(int mode, uint8_t *body, size_t n, const uint8_t key[16])
     return r;
 }
 
+/* Word i of hook_bin, with these layouts */
+static uint32_t with_slots(size_t i, const struct slots *slots)
+{
+    const size_t k = i - SLOTS_AT / 4;
+
+    return slots && i >= SLOTS_AT / 4 && k < sizeof(*slots) / 4 ? get32((const uint8_t *)slots + 4 * k) : hook_bin[i];
+}
+
+void c2w_default_slots(struct slots *slots)
+{
+    for (size_t k = 0; k < sizeof(*slots) / 4; k++)
+        put32((uint8_t *)slots + 4 * k, hook_bin[SLOTS_AT / 4 + k]);
+}
+
 /* Word i of what is put into memory: the hook, or the Wii VC's; ProMote behind it */
-static uint32_t hook_word(int which, size_t i, const uint32_t own[8], int not_nintendont)
+static uint32_t hook_word(int which, size_t i, const uint32_t own[8], int not_nintendont, const struct slots *slots)
 {
     if (which == C2W_WII_VC && i == VC_NINTENDONT_AT / 4)
         return not_nintendont != 0;
     if (which == C2W_WII_VC)
-        return i < sizeof(vc_bin) / 4 ? vc_bin[i] : hook_bin[PAYLOAD_AT / 4 + i - sizeof(vc_bin) / 4];
+        return i < sizeof(vc_bin) / 4 ? vc_bin[i] : with_slots(PAYLOAD_AT / 4 + i - sizeof(vc_bin) / 4, slots);
     if (i >= OWN_AT / 4 && i < OWN_AT / 4 + 8)
         return own[i - OWN_AT / 4];
-    return i == OWN_AT / 4 + 8 ? not_nintendont != 0 : hook_bin[i];
+    return i == OWN_AT / 4 + 8 ? not_nintendont != 0 : with_slots(i, slots);
 }
 
 int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const uint8_t *expect_sha1,
-              const uint32_t own[8], int not_nintendont)
+              const uint32_t own[8], int not_nintendont, const struct slots *slots)
 {
     const struct target *t = &targets[which];
     const size_t words = which == C2W_WII_VC ? (sizeof(vc_bin) + sizeof(hook_bin) - PAYLOAD_AT) / 4
@@ -124,7 +140,7 @@ int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const
         put32(img + t->calls[i].at, 0xEB000000 | (((t->boot_at + to[i] - t->calls[i].at - 8) >> 2) & 0xFFFFFF)); /* bl */
     for (size_t i = 0; i < words; i++)
     {
-        const uint32_t v = hook_word(which, i, own, not_nintendont);
+        const uint32_t v = hook_word(which, i, own, not_nintendont, slots);
 
         put32(elf + HOOK_OFF + 4 * i, v);
         check = v + (check << 1 | check >> 31);

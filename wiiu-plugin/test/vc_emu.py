@@ -4,7 +4,9 @@ MODULE=<FAKEMOTE-friiv.app> vc_emu.py <patch_test's output (2 or 3)> <the title'
 import os,struct,sys
 from unicorn import *; from unicorn.arm_const import *
 c=bytearray(open(sys.argv[1],'rb').read()); fw=open(sys.argv[2],'rb').read(); LEFT=len(sys.argv)>3 and sys.argv[3]=='no'; DAMAGE=int(sys.argv[4],16) if len(sys.argv)>4 else 0
-M=open(os.environ['MODULE'],'rb').read(); PAD=int(os.environ.get('PAD','0'),16)     # (PAD: more in the boot program's way)
+M=open(os.environ['MODULE'],'rb').read(); SL=os.environ.get('SLOTS')      # (SLOTS: a file with the user's layouts, as given to patch_test)
+if SL: M=bytearray(M); k=M.find(b'PMSL'); SL=open(SL,'rb').read(); assert M[k:k+len(SL)]!=SL; M[k:k+len(SL)]=SL; M=bytes(M)
+PAD=int(os.environ.get('PAD','0'),16)     # (PAD: more in the boot program's way)
 fw=fw+b'\0'*PAD
 be=lambda b,o=0:struct.unpack_from('>I',b,o)[0]
 def phdrs(d,E): return [struct.unpack_from('>8I',d,E+0x34+32*i) for i in range(struct.unpack_from('>H',d,E+0x2c)[0])]

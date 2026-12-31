@@ -7,6 +7,7 @@
  * system use those copies (mcp_switch.h). It writes nothing to the console's storage; all
  * of it is gone at the next restart. */
 #include "c2w_patch.h"
+#include "slot_menu.h"
 #include "slot_scan.h"
 #include <coreinit/filesystem_fsa.h>
 #include <coreinit/time.h>
@@ -25,7 +26,7 @@
 
 WUPS_PLUGIN_NAME("ProMote");
 WUPS_PLUGIN_DESCRIPTION("Wii U Pro Controller in Wii mode");
-WUPS_PLUGIN_VERSION("v0.4.1");
+WUPS_PLUGIN_VERSION("v0.5");
 WUPS_PLUGIN_AUTHOR("yossariano, on fakemote by xerpi");
 WUPS_PLUGIN_LICENSE("GPLv2");
 WUPS_USE_WUT_DEVOPTAB();
@@ -198,7 +199,7 @@ static uint8_t *changed_file(FSAClientHandle fsa, int which, size_t *size)
         free(img);
         return nullptr;
     }
-    p = c2w_patch(which, img, *size, otp.wiiUBank.starbuckAncastKey, nullptr, own_slots, leave_nintendont);
+    p = c2w_patch(which, img, *size, otp.wiiUBank.starbuckAncastKey, nullptr, own_slots, leave_nintendont, slots_now());
     memset(&otp, 0, sizeof(otp));
     note("  %u bytes, patch: %d", (unsigned)*size, p);
     if (p != 0) {
@@ -244,8 +245,9 @@ static bool make_file(FSAClientHandle fsa, int which)
     return ok;
 }
 
-/* Makes it as the settings say. make: the files (again) too; scan: and what goes in them */
-static void apply(bool make, bool scan)
+/* Makes it as the settings say. make: the files (again) too; scan: and what goes in them.
+ * log: write it down even if all went well (some SD cards take many seconds for that) */
+static void apply(bool make, bool scan, bool log)
 {
     const bool want[2] = { enabled, enabled && in_wii_vc };
     bool all_good = true;
@@ -292,7 +294,8 @@ static void apply(bool make, bool scan)
         all_good = all_good && good && file_ready[i];
     }
     Mocha_DeInitLibrary();
-    write_log(!all_good);
+    if (log || !all_good)
+        write_log(!all_good);
 }
 
 static void enabled_changed(ConfigItemBoolean *, bool value)
@@ -321,12 +324,24 @@ static WUPSConfigAPICallbackStatus menu_opened(WUPSConfigCategoryHandle root)
     char line[160];
     size_t n = 0;
 
-    WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_ENABLED, "Pro Controller in Wii mode", true, enabled,
-                                          enabled_changed, "on", "off");
-    WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_WII_VC, "In Wii games on the Wii U Menu", true, in_wii_vc,
-                                          wii_vc_changed, "on", "off");
-    WUPSConfigItemBoolean_AddToCategoryEx(root, KEY_NINTENDONT, "In Nintendont", true, leave_nintendont,
-                                          nintendont_changed, "Nintendont's own support", "ProMote");
+    WUPSConfigAPICreateCategoryOptionsV1 general_page = { .name = "General" };
+    WUPSConfigCategoryHandle general;
+
+    slots_menu_opened();
+    /* (The menu shows pages first, whatever comes before them. A page is to be filled
+     * before it's added: its handle is no good after that) */
+    if (WUPSConfigAPI_Category_Create(general_page, &general) == WUPSCONFIG_API_RESULT_SUCCESS) {
+        WUPSConfigItemBoolean_AddToCategoryEx(general, KEY_ENABLED, "Pro Controller in Wii mode", true, enabled,
+                                              enabled_changed, "on", "off");
+        WUPSConfigItemBoolean_AddToCategoryEx(general, KEY_WII_VC, "In Wii games on the Wii U Menu", true, in_wii_vc,
+                                              wii_vc_changed, "on", "off");
+        WUPSConfigItemBoolean_AddToCategoryEx(general, KEY_NINTENDONT, "In Nintendont", true, leave_nintendont,
+                                              nintendont_changed, "Nintendont's own support", "ProMote");
+        slots_add_default_to_menu(general);
+        if (WUPSConfigAPI_Category_AddCategory(root, general) != WUPSCONFIG_API_RESULT_SUCCESS)
+            WUPSConfigAPI_Category_Destroy(general);
+    }
+    slots_add_to_menu(root);
     for (int i = 0; i < 2; i++)
         if (problem[i]) {
             snprintf(line, sizeof(line), "%s NOT WORKING: %s", i ? "Wii U Menu games:" : "Wii mode:", problem[i]);
@@ -347,10 +362,12 @@ static WUPSConfigAPICallbackStatus menu_opened(WUPSConfigCategoryHandle root)
 /* (After the callbacks of what was changed) */
 static void menu_closed()
 {
+    if (slots_menu_closed())
+        settings_changed = file_settings_changed = true;
     if (!settings_changed)
         return;
     WUPSStorageAPI_SaveStorage(false);
-    apply(file_settings_changed, false);
+    apply(file_settings_changed, false, false);
     settings_changed = file_settings_changed = false;
 }
 
@@ -364,6 +381,7 @@ INITIALIZE_PLUGIN()
         leave_nintendont = true;
     if (WUPSStorageAPI_GetBool(nullptr, KEY_WII_VC, &in_wii_vc) != WUPS_STORAGE_ERROR_SUCCESS)
         in_wii_vc = true;
+    slots_load();
     WUPSConfigAPI_Init(options, menu_opened, menu_closed);
-    apply(true, true);
+    apply(true, true, true);
 }

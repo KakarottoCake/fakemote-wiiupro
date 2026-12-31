@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../../include/slots.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,9 +12,12 @@ enum { C2W_WII, C2W_WII_VC };
  * expect_sha1: of its body; NULL: Nintendo's. (Another: for ../test only)
  * For plain Wii mode (else not used), own: the IOS slots ProMote stays out of, a bit
  * each (slot_scan.h); not_nintendont: and out of Nintendont.
+ * slots: ProMote's layouts, NULL: as they come.
  * 0, or a negative step number; the buffer isn't to be used then. */
 int c2w_patch(int which, uint8_t *img, size_t size, const uint8_t key[16], const uint8_t *expect_sha1,
-              const uint32_t own[8], int not_nintendont);
+              const uint32_t own[8], int not_nintendont, const struct slots *slots);
+/* ProMote's layouts as they come */
+void c2w_default_slots(struct slots *slots);
 #ifdef __cplusplus
 }
 #endif

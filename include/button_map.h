@@ -39,6 +39,7 @@ enum bm_ir_axis_e {
 
 struct bm_ir_emulation_state_t {
     u16 position[BM_IR_AXIS__NUM];
+    s16 trim_y; /* its middle moved down (bm_ir_trim_y()): bm_ir_emulation_state_reset() leaves it */
 };
 
 void bm_map_wiimote(
@@ -72,15 +73,20 @@ void bm_map_ir_direct(
     /* Outputs */
     struct ir_dot_t ir_dots[static IR_MAX_DOTS]);
 
+struct bm_ir_aim_t {
+    u8 speed;            /* in quarters */
+    u8 reach_x, reach_y; /* from the middle, in % of the screen's half */
+};
+
 void bm_map_ir_analog_axis(
     /* Inputs */
     enum bm_ir_emulation_mode_e mode, struct bm_ir_emulation_state_t *state, int num_analog_axis,
-    const s16 *analog_axis, const u8 *ir_analog_axis_map,
+    const s16 *analog_axis, const u8 *ir_analog_axis_map, struct bm_ir_aim_t aim,
     /* Outputs */
     struct ir_dot_t ir_dots[static IR_MAX_DOTS]);
 
 /* Moves the analog pointer's middle down by that many steps (up: negative) */
-void bm_ir_trim_y(int steps);
+void bm_ir_trim_y(struct bm_ir_emulation_state_t *state, int steps);
 void bm_set_sensor_bar_position_top(bool on_top);
 
 static inline bool bm_check_switch_mapping(u32 buttons, bool *switch_mapping,

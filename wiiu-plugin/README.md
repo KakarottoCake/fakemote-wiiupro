@@ -7,8 +7,11 @@ start of the console.
 - `src/main.cpp`: at the console's start, reads the two boot programs (`c2w.img`: Wii mode's and
   Wii VC's) from the console, has them changed, and puts the copies on the system's RAM disk.
   The settings.
+- `src/slot_menu.cpp`: the settings' pages for the eight layouts, and storing them. The layouts
+  themselves and how they come: `../include/slots.h` and `../source/slots.c`, the module's too.
 - `src/c2w_patch.c`: checks each file by its SHA-1 and puts the hook into it. Another
-  version is refused. The console's key is read for this at run time and never kept.
+  version is refused. The user's layouts go into the module's data there, so a change in the
+  settings only makes the two files again. The console's key is read for this at run time and never kept.
 - `src/mcp_switch.h`: makes the system start each with its copy, or with its own again.
   Each word is checked first: unknown ones are left alone and the plugin stays off.
 - `src/slot_scan.c`: finds the cIOS slots that have a fakemote or ProMote of their own.
@@ -35,7 +38,7 @@ portlib) and [libmocha](https://github.com/wiiu-env/libmocha).
 `test/` has checks for a PC. They need files from your own console, which are Nintendo's
 and not to be passed on: none are here. `emu.py` (Python with unicorn) runs the real boot
 program and IOS kernels through chains of IOS changes, `vc_emu.py` a Wii VC image's start and
-restarts.
+restarts. `menu_test.cpp` runs the settings' pages with a made-up settings library.
 
 ## Log
 

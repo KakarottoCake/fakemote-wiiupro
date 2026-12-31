@@ -10,6 +10,11 @@ blob=bytearray(open(D+'/../hook/hook.bin','rb').read()); assert blob[80:120]==b'
 for n in OWN: o=80+(n>>5)*4; struct.pack_into('>I',blob,o,struct.unpack_from('>I',blob,o)[0]|1<<(n&31))
 struct.pack_into('>I',blob,112,NOT_NIN); blob=bytes(blob)
 MODULE=open(os.environ['MODULE'],'rb').read(); HOME=0x139a4000
+SL=os.environ.get('SLOTS')      # (a file with the user's layouts, as given to patch_test)
+if SL:
+    SL=open(SL,'rb').read(); MODULE=bytearray(MODULE); blob=bytearray(blob)
+    for x in (blob,MODULE): k=x.find(b'PMSL'); assert k>0 and x[k:k+len(SL)]!=SL; x[k:k+len(SL)]=SL
+    MODULE=bytes(MODULE); blob=bytes(blob)
 be=lambda b,o=0:struct.unpack_from('>I',b,o)[0]
 def image(n):
     d=next(d for i,b,d,S in parts(f'{n%1000:08x}') if b)
@@ -114,7 +119,7 @@ def modules(l,n):
         ph=[struct.unpack_from('>8I',d,be(d,0x1c)+32*i) for i in range(struct.unpack_from('>H',d,0x2c)[0])]
         for p in ph:    # memory of any module not in this map
             if p[0]==1 and p[2] and not 0x138b0000<=p[2]<0x138c0000 and not 0x10000000<=p[2]<0x14000000 and not (0x20000000<=p[2]<0x20800000): break
-        u.mem_write(0x13970000,b'\xEE'*0x17000)
+        u.mem_write(0x13970000,b'\xEE'*0x18000)
         u.reg_write(UC_ARM_REG_R0,0x13ac0800); u.reg_write(UC_ARM_REG_SP,0x13ac1000); u.reg_write(UC_ARM_REG_CPSR,0x21f|0x20); u.reg_write(UC_ARM_REG_LR,0x08000001)
         for i in range(4,12): u.reg_write(UC_ARM_REG_R0+i,0x1000+i)
         run(start,0x08000000,thumb=True); assert [R(i) for i in range(4,12)]==[0x1000+i for i in range(4,12)] and u.reg_read(UC_ARM_REG_SP)==0x13ac1000
@@ -138,7 +143,7 @@ def modules(l,n):
             nt=next(p for p in pp if p[0]==4); w=struct.unpack_from('>13I',MODULE,nt[1]); assert thr[1]==[w[6],w[4],w[12],w[10],w[8],1,22],thr[1]
             for a,o,h in ((wr[0],12,'recv'),(wr[1],4,'reply')):
                 x=W(a); t=(a+8+((x&0xffffff)<<2))&0xffffffff if not x&0x800000 else a+8+(((x&0xffffff)-0x1000000)<<2); assert x>>24==0xea and W(t)==0xe51ff004 and W(t+4)==be(MODULE,k-o),hex(t)
-        else: assert bytes(u.mem_read(0x13970000,0x17000))==b'\xEE'*0x17000
+        else: assert bytes(u.mem_read(0x13970000,0x18000))==b'\xEE'*0x18000
         if oh1: seen+=1; print('   IOS',n if n!=NIN else '58 of Nintendont',': its controller code started',('WITH ProMote, thread',[hex(x) for x in thr[1]]) if want else 'as it was','| record',[hex(W(HOME+0x3c+4*i)) for i in range(5)])
     assert seen==1; u.mem_write(cur,was)
     for h in hits+SK: u.hook_del(h)

@@ -13,7 +13,7 @@ clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -
 ./pro_test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I$R/include -I$R/embedded-game-controller/embedded-game-controller -I$R/embedded-game-controller/cios-lib \
-  input_test.c $R/source/input_device.c $R/source/button_map.c -o input_test
+  input_test.c $R/source/input_device.c $R/source/button_map.c $R/source/slots.c -o input_test
 ./input_test
 clang -g -O1 -std=gnu11 -Wall -Wno-c23-extensions -Wno-implicit-enum-enum-cast -Wno-unused-function \
   -fsanitize=address,undefined -fno-sanitize-recover=undefined \

@@ -9,6 +9,7 @@
 #include "egc.h"
 #include "fake_wiimote.h"
 #include "input_device.h"
+#include "slots.h"
 #include "utils.h"
 
 static int fails = 0;
@@ -655,7 +656,11 @@ int main(void)
                   last_dots[0].y);
             PRESS(0);
             CHECK(last_dots[0].x != 1023, "(and doesn't hide it)");
-            bm_ir_trim_y(-((last_dots[0].y - y0) / 16));
+            for (int k = (y0 - last_dots[0].y) / 16; k > 0; k--) {
+                PRESS(r3);
+                PRESS(r3 | r);
+            }
+            PRESS(r3);
             PRESS(0);
             CHECK(last_dots[0].y == y0, "(put back)");
             ticks(400);
@@ -785,6 +790,372 @@ int main(void)
         PRESS(0);
         LAYOUT(BIT(EGC_GAMEPAD_BUTTON_RIGHT_STICK) | BIT(EGC_GAMEPAD_BUTTON_DPAD_DOWN));
         PRESS(0);
+        printf("layouts of one's own (the stick's click + A, B, X or Y)\n");
+#define B(x) BIT(EGC_GAMEPAD_BUTTON_##x)
+#define CLICK B(RIGHT_STICK)
+#define CL ((const struct wiimote_extension_data_format_classic_t *)(const void *)last_ext)
+#define CHOOSE(b) do { PRESS(CLICK); ticks(40); PRESS(CLICK | (b)); PRESS((b)); PRESS(0); ticks(400); PRESS(0); } while (0)
+        {
+            static const struct { u32 b; u16 remote; int c, z; const char *what; } prime[] = {
+                { B(LEFT_PADDLE1), 0, 0, 1, "ZL: Z, lock on" },
+                { B(RIGHT_PADDLE1), WIIMOTE_BUTTON_A, 0, 0, "ZR: A, fire" },
+                { B(LEFT_SHOULDER), WIIMOTE_BUTTON_MINUS, 0, 0, "L: -, visors" },
+                { B(RIGHT_SHOULDER), WIIMOTE_BUTTON_PLUS, 0, 0, "R: +, beams" },
+                { B(SOUTH), WIIMOTE_BUTTON_B, 0, 0, "B: B, jump" },
+                { B(EAST), 0, 1, 0, "A: C, morph ball" },
+                { B(WEST), WIIMOTE_BUTTON_DOWN, 0, 0, "Y: down, missile" },
+                { B(START), WIIMOTE_BUTTON_ONE, 0, 0, "+: 1" },
+                { B(BACK), WIIMOTE_BUTTON_TWO, 0, 0, "-: 2" },
+                { B(DPAD_RIGHT), WIIMOTE_BUTTON_ONE, 0, 0, "right: 1" },
+                { B(DPAD_DOWN), WIIMOTE_BUTTON_DOWN, 0, 0, "down: down" },
+                { B(LEFT_STICK), 0, 0, 0, "the left stick's click: nothing" },
+                { B(GUIDE), WIIMOTE_BUTTON_HOME, 0, 0, "HOME: HOME" },
+            };
+            s16 *ax = pad.state.gamepad.axes;
+            int y0, y1;
+
+            LAYOUT(CLICK | B(DPAD_UP));
+            PRESS(0);
+            ticks(400);
+            PRESS(0);
+            y0 = last_dots[0].y;
+            PRESS(CLICK);
+            ticks(5);
+            PRESS(CLICK | B(NORTH));
+            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_TWO, "a click too short: X stays the game's");
+            PRESS(0);
+            PRESS(0);
+            PRESS(CLICK);
+            PRESS(0); /* (the pointer back: that tap hid it) */
+            PRESS(B(NORTH));
+            PRESS(CLICK | B(NORTH));
+            ticks(40);
+            PRESS(CLICK | B(NORTH));
+            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_TWO, "nor with an X held from before");
+            PRESS(CLICK);
+            PRESS(0);
+            PRESS(CLICK);
+            PRESS(0);
+            PRESS(CLICK);
+            PRESS(0);
+            ticks(400);
+
+            PRESS(CLICK);
+            ticks(40);
+            PRESS(CLICK | B(NORTH));
+            CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && last_leds == 0xB, "+ X: Prime's, a Nunchuk (LEDs %x)", last_leds);
+            CHECK(!fakes[0].buttons, "the X that chose it isn't pressed in the game");
+            PRESS(B(NORTH));
+            CHECK(!fakes[0].buttons && n->ax == ACCEL_ZERO_G >> 2, "nor till it's let go");
+            PRESS(0);
+            ticks(400);
+            PRESS(0);
+            CHECK(last_dots[0].x != 1023 && last_dots[0].y - y0 == 5 * 16, "the pointer there, 5 steps down (%d)", last_dots[0].y - y0);
+            for (unsigned i = 0; i < sizeof(prime) / sizeof(*prime); i++) {
+                PRESS(prime[i].b);
+                CHECK(fakes[0].buttons == prime[i].remote && !n->bt.c == prime[i].c && !n->bt.z == prime[i].z &&
+                          acc_x == ACCEL_ZERO_G && n->ax == ACCEL_ZERO_G >> 2, "%s", prime[i].what);
+            }
+            PRESS(0);
+            PRESS(B(RIGHT_PADDLE1) | B(LEFT_PADDLE1) | B(SOUTH));
+            CHECK(fakes[0].buttons == (WIIMOTE_BUTTON_A | WIIMOTE_BUTTON_B) && !n->bt.z, "fire, lock and jump at once");
+            /* the beam menu: the pointer still follows the stick, and nothing tilts */
+            y1 = last_dots[0].x;
+            ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767;
+            PRESS(B(RIGHT_SHOULDER));
+            CHECK(fakes[0].buttons == WIIMOTE_BUTTON_PLUS && last_dots[0].x != y1 && acc_x == ACCEL_ZERO_G, "R and the right stick: + held, the pointer moves");
+            PRESS(B(DPAD_LEFT));
+            CHECK(last_dots[0].x == y1 && acc_x > ACCEL_ZERO_G + 50 && !fakes[0].buttons, "left and the right stick: it tilts, the pointer still");
+            ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0;
+            PRESS(B(DPAD_LEFT));
+            CHECK(acc_x == ACCEL_ZERO_G && acc_z == ACCEL_ONE_G, "the stick let go: flat");
+            PRESS(0);
+            for (int k = 0; k < 2; k++) {
+                int lor = 1023, hir = 0, lon = 255, hin = 0;
+                for (int i = 0; i < 50; i++) {
+                    ticks(1);
+                    PRESS(k ? B(NORTH) : B(DPAD_UP));
+                    if (acc_x < lor) lor = acc_x;
+                    if (acc_x > hir) hir = acc_x;
+                    if (n->ax < lon) lon = n->ax;
+                    if (n->ax > hin) hin = n->ax;
+                }
+                PRESS(0);
+                ticks(200);
+                PRESS(0);
+                CHECK(k ? hin - lon > 60 && hir == lor : hir - lor > 200 && hin == lon, k ? "X shakes the Nunchuk alone" : "up shakes the Remote alone");
+            }
+            /* the middle moved by hand there is that layout's: gone with it */
+            PRESS(CLICK);
+            PRESS(CLICK | B(RIGHT_SHOULDER));
+            PRESS(CLICK);
+            PRESS(0);
+            CHECK(last_dots[0].y - y0 == 6 * 16, "R + the click: one step more (%d)", last_dots[0].y - y0);
+            LAYOUT(CLICK | B(DPAD_UP));
+            PRESS(0);
+            CHECK(last_dots[0].y == y0, "a layout built in: its own middle again (%d)", last_dots[0].y - y0);
+            CHOOSE(B(NORTH));
+            CHECK(last_dots[0].y - y0 == 6 * 16, "back to Prime's: as it was left there (%d)", last_dots[0].y - y0);
+
+            /* The others do as the layouts built in, button by button */
+            static const struct { u32 slot, dpad; } same[] = {
+                { B(EAST), B(DPAD_RIGHT) } };
+            for (int k = 0; k < 1; k++) {
+                static u8 want[2][20][40];
+                static const int bs[] = { EGC_GAMEPAD_BUTTON_EAST, EGC_GAMEPAD_BUTTON_SOUTH, EGC_GAMEPAD_BUTTON_NORTH, EGC_GAMEPAD_BUTTON_WEST,
+                    EGC_GAMEPAD_BUTTON_LEFT_SHOULDER, EGC_GAMEPAD_BUTTON_LEFT_PADDLE1, EGC_GAMEPAD_BUTTON_RIGHT_PADDLE1, EGC_GAMEPAD_BUTTON_START,
+                    EGC_GAMEPAD_BUTTON_BACK, EGC_GAMEPAD_BUTTON_DPAD_UP, EGC_GAMEPAD_BUTTON_DPAD_DOWN, EGC_GAMEPAD_BUTTON_DPAD_LEFT,
+                    EGC_GAMEPAD_BUTTON_DPAD_RIGHT, EGC_GAMEPAD_BUTTON_GUIDE };
+                int bad = 0;
+                for (int own = 0; own < 2; own++) {
+                    if (own) CHOOSE(same[k].slot);
+                    else { LAYOUT(CLICK | same[k].dpad); PRESS(0); ticks(400); }
+                    for (int i = 0; i < 16; i++) {
+                        ax[EGC_GAMEPAD_AXIS_LEFTX] = i == 14 ? 30000 : 0;
+                        ax[EGC_GAMEPAD_AXIS_RIGHTY] = i == 15 ? 30000 : 0;
+                        memset(last_ext, 0, sizeof(last_ext));
+                        /* (A: L, ZL and ZR are ZL, L and R, below) */
+                        const int bit = own && !k && i == 4 ? 5 : own && !k && i == 5 ? 4 : i;
+                        if (!k && i == 6) { PRESS(own ? B(RIGHT_SHOULDER) : BIT(bs[6])); } else
+                        PRESS(i < 14 ? BIT(bs[bit]) : i == 15 && k ? B(RIGHT_SHOULDER) : 0);
+                        memcpy(want[own][i], last_ext, 32);
+                        memcpy(want[own][i] + 32, &fakes[0].buttons, 2);
+                        memcpy(want[own][i] + 34, &acc_y, 2);
+                        memcpy(want[own][i] + 36, &last_dots[0], 4);
+                        ax[EGC_GAMEPAD_AXIS_LEFTX] = ax[EGC_GAMEPAD_AXIS_RIGHTY] = 0;
+                        PRESS(0);
+                    }
+                }
+                for (int i = 0; i < 16; i++)
+                    if (memcmp(want[0][i], want[1][i], 40)) bad |= 1 << i;
+                CHECK(!bad, "%s as built in (differs: %x)", k == 0 ? "A: the Classic Controller, L and ZL, R and ZR swapped," : "B: the Nunchuk", bad);
+            }
+            CHOOSE(B(EAST));
+            PRESS(B(RIGHT_PADDLE1));
+            CHECK((u16)~CL->bt.hex == (u16)(~CLASSIC_CTRL_BUTTON_ALL | CLASSIC_CTRL_BUTTON_FULL_R), "A: ZR is R");
+            PRESS(0);
+            CHOOSE(B(SOUTH));
+            {
+                static const struct { u32 b; u16 w; int c, z; } nk[] = { { B(EAST), WIIMOTE_BUTTON_A, 0, 0 }, { B(SOUTH), WIIMOTE_BUTTON_TWO, 0, 0 }, { B(RIGHT_PADDLE1), WIIMOTE_BUTTON_B, 0, 0 }, { B(LEFT_STICK), WIIMOTE_BUTTON_ONE, 0, 0 },
+                    { B(LEFT_SHOULDER), 0, 1, 0 }, { B(LEFT_PADDLE1), 0, 0, 1 }, { B(START), WIIMOTE_BUTTON_PLUS, 0, 0 }, { B(BACK), WIIMOTE_BUTTON_MINUS, 0, 0 }, { B(DPAD_UP), WIIMOTE_BUTTON_UP, 0, 0 }, { B(DPAD_RIGHT), WIIMOTE_BUTTON_RIGHT, 0, 0 } };
+                int bad = 0, sx = n->jx;
+                for (unsigned i = 0; i < sizeof(nk) / sizeof(*nk); i++) { PRESS(nk[i].b); if (fakes[0].buttons != nk[i].w || !n->bt.c != nk[i].c || !n->bt.z != nk[i].z || acc_x != ACCEL_ZERO_G) bad |= 1 << i; PRESS(0); }
+                CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && !bad, "B: a Nunchuk, its buttons (wrong: %x)", bad);
+                for (int k = 0; k < 3; k++) { /* Y, R: the Remote; X: the Nunchuk */
+                    int lor = 1023, hir = 0, lon = 255, hin = 0;
+                    for (int i = 0; i < 50; i++) {
+                        ticks(1); PRESS(k == 0 ? B(WEST) : k == 1 ? B(NORTH) : B(RIGHT_SHOULDER));
+                        if (acc_x < lor) lor = acc_x;
+                        if (acc_x > hir) hir = acc_x;
+                        if (n->ax < lon) lon = n->ax;
+                        if (n->ax > hin) hin = n->ax;
+                    }
+                    CHECK(!fakes[0].buttons && (k == 1 ? hin - lon > 60 && hir == lor : hir - lor > 200 && hin == lon), "B: %s shakes that alone", k == 0 ? "Y" : k == 1 ? "X" : "R");
+                    PRESS(0); ticks(200); PRESS(0);
+                }
+                ax[EGC_GAMEPAD_AXIS_LEFTX] = 32767; PRESS(0);
+                CHECK(n->jx > sx + 100, "B: the left stick is the Nunchuk's");
+                ax[EGC_GAMEPAD_AXIS_LEFTX] = 0; PRESS(0);
+            }
+            CHOOSE(B(WEST));
+            CHECK(fakes[0].new_extension == WIIMOTE_EXT_NONE, "Y: nothing attached");
+            {
+                static const struct { u32 b; u16 w; } up[] = { { B(DPAD_UP), WIIMOTE_BUTTON_UP }, { B(DPAD_LEFT), WIIMOTE_BUTTON_LEFT }, { B(DPAD_RIGHT), WIIMOTE_BUTTON_RIGHT }, { B(DPAD_DOWN), WIIMOTE_BUTTON_DOWN },
+                    { B(EAST), WIIMOTE_BUTTON_A }, { B(SOUTH), WIIMOTE_BUTTON_B }, { B(NORTH), WIIMOTE_BUTTON_TWO }, { B(WEST), WIIMOTE_BUTTON_ONE }, { B(RIGHT_PADDLE1), WIIMOTE_BUTTON_B }, { B(LEFT_PADDLE1), WIIMOTE_BUTTON_B },
+                    { B(LEFT_SHOULDER), WIIMOTE_BUTTON_A }, { B(START), WIIMOTE_BUTTON_PLUS }, { B(BACK), WIIMOTE_BUTTON_MINUS } };
+                int bad = 0, x0, x1;
+                for (unsigned i = 0; i < sizeof(up) / sizeof(*up); i++) { PRESS(up[i].b); if (fakes[0].buttons != up[i].w) bad |= 1 << i; PRESS(0); }
+                CHECK(!bad, "Y: upright (wrong: %x)", bad);
+                x0 = last_dots[0].x;
+                ax[EGC_GAMEPAD_AXIS_LEFTX] = 32767; PRESS(0); x1 = last_dots[0].x;
+                ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767; PRESS(0);
+                CHECK(x0 - x1 > 300 && last_dots[0].x == x1 && !fakes[0].buttons, "either stick aims, both no further (%d)", x0 - x1);
+                ax[EGC_GAMEPAD_AXIS_LEFTX] = 0; PRESS(0);
+                CHECK(last_dots[0].x == x1, "the right one alone too");
+                PRESS(B(RIGHT_SHOULDER));
+                CHECK(acc_x > ACCEL_ZERO_G + 50 && acc_y == ACCEL_ZERO_G, "R and the right stick: tilts, upright");
+                ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; PRESS(0);
+            }
+            /* faster: the edge sooner, not past it */
+            slots.slot[SLOT_X].speed = 8;
+            CHOOSE(B(NORTH));
+            ax[EGC_GAMEPAD_AXIS_RIGHTX] = 17000;
+            PRESS(0);
+            y0 = last_dots[0].x;
+            ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767;
+            PRESS(0);
+            CHECK(last_dots[0].x == y0 || y0 - last_dots[0].x == 1, "twice the speed: half the stick is the edge (%d %d)", y0, last_dots[0].x);
+            slots.slot[SLOT_X].speed = SLOT_SPEED_NORMAL;
+            ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0;
+            /* limits: the pointer stops there, either way it moves; the middle as it was */
+            for (int stays = 0; stays < 2; stays++) {
+                int mx, my, x[2], y[2];
+                slots.slot[SLOT_X].reach_x = 50;
+                slots.slot[SLOT_X].reach_y = 20;
+                slots.slot[SLOT_X].pointer_stays = stays;
+                CHOOSE(B(NORTH));
+                mx = last_dots[0].x; my = last_dots[0].y;
+                for (int k = 0; k < 2; k++) {
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = ax[EGC_GAMEPAD_AXIS_RIGHTY] = k ? -32767 : 32767;
+                    for (int i = 0; i < 300; i++) PRESS(0);
+                    x[k] = last_dots[0].x - mx; y[k] = last_dots[0].y - my;
+                }
+                ax[EGC_GAMEPAD_AXIS_RIGHTX] = ax[EGC_GAMEPAD_AXIS_RIGHTY] = 0;
+                CHECK(abs(x[0]) == abs(x[1]) && abs(y[0]) == 53 && abs(y[1]) == 53 && x[0] * x[1] < 0 && y[0] * y[1] < 0,
+                      "limits, %s: %d %d, %d %d", stays ? "stays" : "snaps back", x[0], x[1], y[0], y[1]);
+                slots.slot[SLOT_X].reach_x = slots.slot[SLOT_X].reach_y = 100;
+                CHOOSE(B(NORTH));
+                ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767;
+                for (int i = 0; i < 300; i++) PRESS(0);
+                CHECK(abs(abs(last_dots[0].x - mx) - 2 * abs(x[0])) <= 2, "50%% was half the way (%d)", last_dots[0].x - mx);
+                ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0;
+            }
+            slots.slot[SLOT_X].pointer_stays = 0;
+            /* nonsense stored: nothing pressed, no crash */
+            slots.slot[SLOT_X].buttons[ATTACHED_NUNCHUK][KEY_A] = 200;
+            slots.slot[SLOT_X].height = -120;
+            CHOOSE(B(NORTH));
+            PRESS(B(EAST));
+            CHECK(!fakes[0].buttons && n->bt.c && n->bt.z, "a number that means nothing does nothing");
+            slots.slot[SLOT_X].buttons[ATTACHED_NUNCHUK][KEY_A] = DO_C;
+            slots.slot[SLOT_X].height = 5;
+            PRESS(0);
+            input_device_handle_removed(&pad, NULL);
+            slots.start = SLOT_X;
+            input_device_add(&pad);
+            p = assign(0);
+            PRESS(B(RIGHT_PADDLE1));
+            CHECK(fakes[0].new_extension == WIIMOTE_EXT_NUNCHUK && fakes[0].buttons == WIIMOTE_BUTTON_A, "the default set to X: starts with it");
+            PRESS(0);
+            input_device_handle_removed(&pad, NULL);
+            slots.start = SLOT_RIGHT;
+            title_now = 0x0001000052334D50ULL; /* R3MP: like any other */
+            input_device_add(&pad);
+            p = assign(0);
+            PRESS(0);
+            CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && last_dots[0].x == 1023, "the default as it comes: the Classic Controller");
+            /* started with each, as set; and nonsense there */
+            {
+                int bad = 0;
+                for (int i = 0; i <= SLOT_COUNT; i++) {
+                    const struct slot *want = &slots.slot[i < SLOT_COUNT ? i : SLOT_RIGHT];
+                    const int ext = want->attached == ATTACHED_CLASSIC ? WIIMOTE_EXT_CLASSIC : want->attached == ATTACHED_NUNCHUK ? WIIMOTE_EXT_NUNCHUK : WIIMOTE_EXT_NONE;
+                    bool stays;
+                    input_device_handle_removed(&pad, NULL);
+                    slots.start = i;
+                    input_device_add(&pad);
+                    p = assign(0);
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767;
+                    PRESS(0);
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0;
+                    y0 = last_dots[0].x;
+                    PRESS(0);
+                    stays = last_dots[0].x == y0;
+                    if (fakes[0].new_extension != ext || (last_dots[0].x == 1023) != want->pointer_hidden ||
+                        (!want->pointer_hidden && stays != want->pointer_stays))
+                        bad |= 1 << i;
+                }
+                CHECK(!bad, "started with each of the layouts (wrong: %x)", bad);
+                input_device_handle_removed(&pad, NULL);
+                slots.start = SLOT_RIGHT;
+                input_device_add(&pad);
+                p = assign(0);
+                PRESS(0);
+                /* The D-pad's are the user's too */
+                const struct slot left_was = slots.slot[SLOT_LEFT];
+                slots.slot[SLOT_LEFT].attached = ATTACHED_CLASSIC;
+                slots.slot[SLOT_LEFT].buttons[ATTACHED_CLASSIC][KEY_A] = DO_CLASSIC_ZR;
+                LAYOUT(CLICK | B(DPAD_UP));
+                PRESS(0);
+                LAYOUT(CLICK | B(DPAD_LEFT));
+                PRESS(0);
+                PRESS(B(EAST));
+                CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && (u16)~CL->bt.hex == (u16)(~CLASSIC_CTRL_BUTTON_ALL | CLASSIC_CTRL_BUTTON_ZR), "R3 + left, changed: a Classic Controller, A is ZR");
+                PRESS(0);
+                slots.slot[SLOT_LEFT] = left_was;
+                /* The sticks' directions, given and taken */
+                {
+                    struct slot *x = &slots.slot[SLOT_X];
+                    const struct slot was = *x;
+                    u8 *does = x->buttons[ATTACHED_NUNCHUK];
+                    int cx, cy, sx, sy;
+                    CHOOSE(B(NORTH));
+                    PRESS(0);
+                    cx = last_dots[0].x; cy = last_dots[0].y; sx = n->jx; sy = n->jy;
+                    does[KEY_LS_UP] = DO_A; does[KEY_LS_LEFT] = DO_AIM_LEFT; does[KEY_LS_RIGHT] = DO_AIM_RIGHT;
+                    does[KEY_RS_UP] = DO_STICK_UP; does[KEY_RS_DOWN] = DO_STICK_DOWN; does[KEY_RS_RIGHT] = DO_SHAKE_NUNCHUK;
+                    does[KEY_UP] = DO_STICK_UP; does[KEY_RIGHT] = DO_STICK_RIGHT; does[KEY_DOWN] = DO_AIM_DOWN; does[KEY_A] = DO_AIM_LEFT;
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 16000; PRESS(0);
+                    CHECK(!fakes[0].buttons && n->jy == sy, "left stick up a little: not A yet");
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 17000; PRESS(0);
+                    CHECK(fakes[0].buttons == WIIMOTE_BUTTON_A && n->jy == sy, "further: A, and not the Nunchuk's stick");
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = -30000; PRESS(0);
+                    CHECK(!fakes[0].buttons && n->jy < sy - 50, "down: still the Nunchuk's stick");
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 0; ax[EGC_GAMEPAD_AXIS_LEFTX] = 16384; PRESS(0);
+                    CHECK(cx - last_dots[0].x > 100 && cx - last_dots[0].x < 200 && n->jx == sx, "left stick right, half: aims half way (%d)", cx - last_dots[0].x);
+                    ax[EGC_GAMEPAD_AXIS_LEFTX] = -32768; PRESS(0);
+                    CHECK(last_dots[0].x - cx > 300 && last_dots[0].y == cy, "left: all the way (%d)", last_dots[0].x - cx);
+                    ax[EGC_GAMEPAD_AXIS_LEFTX] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTY] = 32767; PRESS(0);
+                    CHECK(n->jy > sy + 100 && last_dots[0].y == cy, "right stick up: the Nunchuk's");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTY] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767; PRESS(0);
+                    CHECK(last_dots[0].x == cx && n->jx == sx, "right: shakes, aims no more");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; ticks(200); PRESS(0);
+                    PRESS(B(DPAD_UP) | B(DPAD_RIGHT));
+                    CHECK(n->jy > sy + 100 && n->jx > sx + 100 && !fakes[0].buttons, "the D-pad: the Nunchuk's stick, both ways at once");
+                    PRESS(B(DPAD_DOWN) | B(EAST));
+                    CHECK(last_dots[0].y - cy > 200 && last_dots[0].x - cx > 300, "buttons aim: down and left (%d %d)", last_dots[0].x - cx, last_dots[0].y - cy);
+                    PRESS(0);
+                    does[KEY_LS_DOWN] = DO_AIM_UP;
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = -32768; PRESS(B(DPAD_DOWN));
+                    CHECK(last_dots[0].y == cy, "up and down at once: neither");
+                    /* a tilt takes the right stick alone */
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 0; ax[EGC_GAMEPAD_AXIS_LEFTX] = 32767; ax[EGC_GAMEPAD_AXIS_RIGHTY] = 32767;
+                    PRESS(B(DPAD_LEFT));
+                    CHECK(acc_y != ACCEL_ZERO_G && acc_x == ACCEL_ZERO_G && n->jy == sy && cx - last_dots[0].x > 300, "tilted with the right stick, aimed with the left");
+                    ax[EGC_GAMEPAD_AXIS_LEFTX] = ax[EGC_GAMEPAD_AXIS_RIGHTY] = 0;
+                    PRESS(0);
+                    /* nothing attached: upright, if the D-pad is given so; and tilting as asked */
+                    x->attached = ATTACHED_NOTHING;
+                    does = x->buttons[ATTACHED_NOTHING];
+                    CHOOSE(B(NORTH));
+                    PRESS(B(DPAD_UP));
+                    CHECK(fakes[0].buttons == WIIMOTE_BUTTON_RIGHT, "nothing attached, as it comes: sideways");
+                    does[KEY_UP] = DO_UP; does[KEY_LS_UP] = DO_UP; does[KEY_R] = DO_TILT;
+                    PRESS(B(DPAD_UP));
+                    CHECK(fakes[0].buttons == WIIMOTE_BUTTON_UP, "given so: upright");
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 32767; PRESS(0);
+                    CHECK(fakes[0].buttons == WIIMOTE_BUTTON_UP, "the stick too");
+                    ax[EGC_GAMEPAD_AXIS_LEFTY] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTX] = 32767; PRESS(B(RIGHT_SHOULDER));
+                    CHECK(acc_x > ACCEL_ZERO_G + 50 && acc_y == ACCEL_ZERO_G, "tilted upright: to the right");
+                    does[KEY_R] = DO_TILT_SIDE; PRESS(B(RIGHT_SHOULDER));
+                    CHECK(acc_y != ACCEL_ZERO_G && acc_x == ACCEL_ZERO_G, "tilted sideways: its end");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; PRESS(0);
+                    /* the Classic Controller's sticks swapped */
+                    x->attached = ATTACHED_CLASSIC;
+                    does = x->buttons[ATTACHED_CLASSIC];
+                    for (int k = 0; k < 4; k++) { does[KEY_LS_UP + k] = DO_CLASSIC_RS_UP + k; does[KEY_RS_UP + k] = DO_CLASSIC_LS_UP + k; }
+                    CHOOSE(B(NORTH));
+                    ax[EGC_GAMEPAD_AXIS_LEFTX] = 32767; PRESS(0);
+                    CHECK(CL->lx == 32 && (CL->rx3 << 3 | CL->rx2 << 1 | CL->rx1) == 31, "Classic: the left stick is its right one (%d, %d)", CL->lx, CL->rx3 << 3 | CL->rx2 << 1 | CL->rx1);
+                    ax[EGC_GAMEPAD_AXIS_LEFTX] = 0; ax[EGC_GAMEPAD_AXIS_RIGHTX] = -32768; PRESS(0);
+                    CHECK(CL->lx == 0 && (CL->rx3 << 3 | CL->rx2 << 1 | CL->rx1) == 16, "and the right its left");
+                    ax[EGC_GAMEPAD_AXIS_RIGHTX] = 0; PRESS(0);
+                    *x = was;
+                }
+                /* Another game with the module still there: its start again, all agreeing */
+                LAYOUT(CLICK | B(DPAD_UP));
+                PRESS(0);
+                title_now = 0x00010000534C5345ULL;
+                input_device_resume(p);
+                PRESS(B(EAST));
+                CHECK(fakes[0].new_extension == WIIMOTE_EXT_CLASSIC && (u16)~CL->bt.hex == (u16)(~CLASSIC_CTRL_BUTTON_ALL | CLASSIC_CTRL_BUTTON_A), "another title: the Classic Controller, A is A");
+                PRESS(0);
+            }
+            title_now = 0;
+        }
+#undef B
+#undef CLICK
+#undef CHOOSE
         input_device_handle_removed(&pad, NULL);
 #undef PRESS
 #undef LAYOUT

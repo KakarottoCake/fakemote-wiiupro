@@ -6,7 +6,7 @@ ENTRY(_start)
 MEMORY {
 	table		: ORIGIN = 0x0, LENGTH = 0x4000
 	exe(rx)		: ORIGIN = 0x13970000, LENGTH = 0xA000
-	data(rw)	: ORIGIN = 0x1397A000, LENGTH = 0xD000
+	data(rw)	: ORIGIN = 0x1397A000, LENGTH = 0xE000
 }
 
 SECTIONS {
@@ -58,4 +58,7 @@ SECTIONS {
 		KEEP(*(.ios_bss))
 		. = ALIGN(4);
 	} > data
+	/* The last page only for the plugin's build (it has veneers): in a cIOS that isn't
+	 * known to be free */
+	ASSERT(SIZEOF(.veneers) != 0 || ADDR(.bss) + SIZEOF(.bss) <= 0x13987000, "data too big for a cIOS")
 }
